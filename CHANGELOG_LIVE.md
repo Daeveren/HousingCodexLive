@@ -2,6 +2,15 @@
 
 All notable changes to Housing Codex.
 
+**3.6.13** (2026-11-30)
+
+**Changed**
+- Updated Shop and promotional decor source details
+- Updated Kul Tiras, Dragon Isles and Midnight decor vendor data
+- Added map waypoints for more decor vendors
+- Updated Midnight treasure decor sources
+- More Patch 12.1.5 decor now appears in the "Added in patch" filter and search
+
 **3.6.12** (2026-11-25)
 
 **Changed**
