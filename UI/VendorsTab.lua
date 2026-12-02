@@ -1175,7 +1175,7 @@ function VendorsTab:SetupVendorRow(frame, elementData)
     addon:SetFontSize(frame.vendorName, 14, "")
     frame.vendorName:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
 
-    local faction = addon:GetVendorFaction(elementData.npcId)
+    local faction = addon:GetVendorFaction(elementData.npcId, elementData.zoneName)
     if faction then
         frame.factionIcon:Show()
         local atlas = faction == "Alliance" and "questlog-questtypeicon-alliance" or "questlog-questtypeicon-horde"
@@ -1323,7 +1323,8 @@ local function GetWaypointXY(point)
     return nil, nil
 end
 
-local function GetVendorTrackingChatDetails(npcId)
+-- zoneName is the row's zone, so a vendor listed in two cities names the one tracked.
+local function GetVendorTrackingChatDetails(npcId, zoneName)
     local L = addon.L
 
     local vendorEntry = addon.vendorIndex and addon.vendorIndex[npcId]
@@ -1333,7 +1334,8 @@ local function GetVendorTrackingChatDetails(npcId)
     end
 
     local zoneCache = addon.vendorZoneCache and addon.vendorZoneCache[npcId]
-    local zoneName = zoneCache and addon:GetLocalizedZoneName(zoneCache.zoneName)
+    zoneName = zoneName or (zoneCache and zoneCache.zoneName)
+    zoneName = zoneName and addon:GetLocalizedZoneName(zoneName)
     if not zoneName or zoneName == "" then
         zoneName = L["VENDORS_UNKNOWN_ZONE"]
     end
@@ -1341,9 +1343,9 @@ local function GetVendorTrackingChatDetails(npcId)
     return vendorName, zoneName
 end
 
-local function PrintVendorTrackingMessage(messageKey, npcId)
+local function PrintVendorTrackingMessage(messageKey, npcId, rowZoneName)
     local L = addon.L
-    local vendorName, zoneName = GetVendorTrackingChatDetails(npcId)
+    local vendorName, zoneName = GetVendorTrackingChatDetails(npcId, rowZoneName)
     local vendorText = string.format("|cff80ff80%s|r", vendorName)
     local zoneText = string.format("|cff80c0ff%s|r", zoneName)
     local message = string.format(L[messageKey], vendorText, zoneText)
@@ -1358,21 +1360,7 @@ end
 
 function VendorsTab:GetVendorTrackPoint(npcId, preferredZoneName)
     -- For multi-location vendors, prefer the location matching the row's zone context
-    local locData
-    local locations = preferredZoneName and addon:GetNPCLocations(npcId)
-    local zoneMapId = locations and #locations > 1 and addon.vendorZoneToMapId and addon.vendorZoneToMapId[preferredZoneName]
-    if zoneMapId then
-        local zoneRootId = addon:GetZoneRootMapID(zoneMapId)
-        if zoneRootId then
-            for _, loc in ipairs(locations) do
-                if loc.uiMapId and addon:GetZoneRootMapID(loc.uiMapId) == zoneRootId then
-                    locData = loc
-                    break
-                end
-            end
-        end
-    end
-    locData = locData or addon:GetNPCLocation(npcId)
+    local locData = addon:GetNPCLocationForZone(npcId, preferredZoneName)
 
     if not locData or not addon.IsValidMapId(locData.uiMapId) or not addon.HasValidCoordinates(locData) then
         return nil, nil, "VENDOR_NO_LOCATION"
@@ -1506,7 +1494,7 @@ function VendorsTab:ToggleVendorDecorTracking(npcId, decorId, zoneName)
     if self:IsVendorDecorTracked(npcId, decorId) then
         addon.Waypoints:Clear({ owner = WAYPOINT_OWNER_VENDOR_TRACKING })
         self:ClearVendorTrackedState()
-        PrintVendorTrackingMessage("VENDORS_TRACKING_STOPPED", npcId)
+        PrintVendorTrackingMessage("VENDORS_TRACKING_STOPPED", npcId, zoneName)
         return
     end
 
@@ -1529,7 +1517,7 @@ function VendorsTab:ToggleVendorDecorTracking(npcId, decorId, zoneName)
     self.activeTrackedDecorId = decorId
     addon:FireEvent("VENDOR_TRACKING_CHANGED", npcId, decorId, true)
     self:EnsureWaypointListenerState()
-    PrintVendorTrackingMessage("VENDORS_TRACKING_STARTED", npcId)
+    PrintVendorTrackingMessage("VENDORS_TRACKING_STARTED", npcId, zoneName)
 end
 
 function VendorsTab:SetWaypoint(npcId, npcName, zoneName)

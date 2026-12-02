@@ -76,6 +76,7 @@ local CURRENCY_NAME_TO_ID = {
     ["Resonance Crystals"] = 2815,
     ["Seafarer's Dubloon"] = 1710,
     ["Stygia"] = 1767,
+    ["Timewarped Badge"] = 1166,
     ["Twilight's Blade Insignia"] = 3319,
     ["Unalloyed Abundance"] = 3377,
     ["Undercoin"] = 2803,

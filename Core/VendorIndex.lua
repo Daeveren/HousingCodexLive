@@ -645,17 +645,21 @@ function addon:BuildVendorIndex()
     self:BuildVendorSourceLookup()
 
     if self.NPCLocationData then
-        for npcId, zoneInfo in pairs(self.vendorZoneCache) do
-            if zoneInfo.zoneName and not self.vendorZoneToMapId[zoneInfo.zoneName] then
-                local locData = self.NPCLocationData[npcId]
-                if locData then
-                    local isMultiLoc = type(locData[1]) == "table"
-                    -- Skip roaming vendors (3+ locations) — their zone names are descriptive
-                    -- and the first location's mapId would misrepresent the zone for localization
-                    if not (isMultiLoc and #locData > 2) then
-                        local entry = isMultiLoc and locData[1] or locData
-                        if entry.uiMapId then
-                            self.vendorZoneToMapId[zoneInfo.zoneName] = entry.uiMapId
+        -- Single-location vendors first: a two-city vendor's first location may be
+        -- the other city, so its map is only a fallback for a zone nobody else names.
+        for _, allowMultiLoc in ipairs({ false, true }) do
+            for npcId, zoneInfo in pairs(self.vendorZoneCache) do
+                if zoneInfo.zoneName and not self.vendorZoneToMapId[zoneInfo.zoneName] then
+                    local locData = self.NPCLocationData[npcId]
+                    if locData then
+                        local isMultiLoc = type(locData[1]) == "table"
+                        -- Skip roaming vendors (3+ locations) — their zone names are descriptive
+                        -- and the first location's mapId would misrepresent the zone for localization
+                        if isMultiLoc == allowMultiLoc and not (isMultiLoc and #locData > 2) then
+                            local entry = isMultiLoc and locData[1] or locData
+                            if entry.uiMapId then
+                                self.vendorZoneToMapId[zoneInfo.zoneName] = entry.uiMapId
+                            end
                         end
                     end
                 end
@@ -893,8 +897,24 @@ function addon:GetNPCLocation(npcId)
     return bothFactions or locations[1]
 end
 
-function addon:GetVendorFaction(npcId)
-    local locData = self:GetNPCLocation(npcId)
+-- A vendor listed under several zones (one per city) has one location per zone:
+-- pick the one inside zoneName's map, falling back to GetNPCLocation.
+function addon:GetNPCLocationForZone(npcId, zoneName)
+    local locations = zoneName and self:GetNPCLocations(npcId)
+    local zoneMapId = locations and #locations > 1 and self.vendorZoneToMapId[zoneName]
+    local zoneRootId = zoneMapId and self:GetZoneRootMapID(zoneMapId)
+    if zoneRootId then
+        for _, loc in ipairs(locations) do
+            if loc.uiMapId and self:GetZoneRootMapID(loc.uiMapId) == zoneRootId then
+                return loc
+            end
+        end
+    end
+    return self:GetNPCLocation(npcId)
+end
+
+function addon:GetVendorFaction(npcId, zoneName)
+    local locData = self:GetNPCLocationForZone(npcId, zoneName)
     return locData and locData.faction
 end
 

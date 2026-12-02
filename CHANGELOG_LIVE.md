@@ -2,6 +2,20 @@
 
 All notable changes to Housing Codex.
 
+**3.6.14** (2026-12-02)
+
+**Changed**
+- Updated for patch 12.1.7
+- Added Patch 12.1.7 decor from Timewalking, neighborhood and Lorewalking vendors
+- Added Timewarped Badge prices and map waypoints for the new decor vendors
+- Patch 12.1.7 decor now appears in the "Added in patch" filter and search
+- Updated Legion decor vendor data
+
+**Fixed**
+- Neighborhood and capital city vendor map pins now show only to the right faction
+- Vendors sold in two cities now show the right faction icon and waypoint for each city
+- Improved accuracy of a vendor waypoint map
+
 **3.6.13** (2026-11-30)
 
 **Changed**

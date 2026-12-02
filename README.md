@@ -1,48 +1,47 @@
 # Housing Codex
 
-**Your companion for exploring WoW's housing decorations**
+Housing Codex helps you find housing decorations in World of Warcraft Retail, see where they come from, and keep track of the ones you still want.
 
-A World of Warcraft addon that gives you a better way to browse, track, and collect housing decorations — with a searchable grid, 3D previews, source tabs for every acquisition method, and in-world overlays so you never miss a decoration.
+## Getting started
+
+Install with [CurseForge](https://www.curseforge.com/wow/addons/housing-codex) or download the addon ZIP from [GitHub Releases](https://github.com/Daeveren/HousingCodexLive/releases). For a manual install, extract the `HousingCodex` folder into `_retail_/Interface/AddOns/`. The file `HousingCodex.toc` goes directly inside that folder.
+
+Type `/hc` or left-click the Housing Codex minimap button to open the window. Right-click the button to open settings, or Shift-right-click to jump to **Progress**. The addon compartment and LibDataBroker displays support the same clicks. To assign a keyboard shortcut, open `/hc settings` › **Keybind** and click the button next to **Toggle Window**.
 
 ## Features
 
 ### Catalog
 
-- **Grid View** - Browse all decorations in a searchable grid with thumbnails
-- **3D Preview** - Docked preview panel with auto-rotating model, source info, added-patch metadata when known, size, and dye options
-- **Filters** - Filter by collected/uncollected, wishlist, promo-only, hide shop items, vendor currency, added patch, trackable, indoor/outdoor, dyeable, first-acquisition bonus, and Blizzard catalog tags
-- **Wishlist & Hidden Items** - Star items to track, view them in a dedicated window, filter the catalog to show only wishlisted items, or right-click items to hide them from all views
-- **Quick Access** - Left-click to select and preview, shift-click to track on the map, right-click for context menu (chat link, Wowhead, track)
+- **Decor grid.** Browse by category or search by name. With the default filters, searches of three or more characters can also find vendor and faction names or an exact patch such as `12.1.5`. Chinese and Korean clients use Blizzard's search.
+- **3D preview.** Select a piece to inspect its model, source, size, dye options, and patch when known.
+- **Filters.** Narrow the grid by ownership, wishlist, promotional stock, vendor currency, patch, tracking availability, indoor or outdoor use, dyes, first-acquisition bonus, or catalog tags. Turn on **Hide Shop Items** to exclude shop decor.
+- **Wishlist and hidden items.** Star an item to save it to your wishlist. To hide it from Housing Codex lists, right-click and choose **Hide this item**. Restore it under `/hc settings` › **See Hidden Items**.
+- **Item controls.** Shift-click a trackable tile to start or stop Blizzard's decor tracking. Right-click for **Link to Chat** or **Copy Wowhead Link**.
 
-### Source Tabs
+### Source tabs
 
-- **Quests** - Quest-sourced decorations organized by expansion and zone, with collection progress and completion filters
-- **Achievements** - Achievement-sourced decorations grouped by category, with completion tracking
-- **Vendors** - Vendor locations with map waypoints, expansion breakdowns, and currency filters
-- **Drops** - Drop sources including bosses, treasures, and world drops
-- **Professions** - Crafted housing items organized by profession with per-profession progress
-- **PvP** - PvP-sourced decorations from battleground/rated-PvP achievements and curated Honor or Alterac Valley vendors
-- **Renown** - Reputation-sourced decorations organized by expansion and faction, with standing requirements and vendor locations
-- **Progress** - Collection dashboard with per-source and per-expansion breakdowns, plus a most-progressed list that surfaces the closest-to-complete slices across quests, vendors, renown, achievements, drops, PvP, and professions; hidden/shop-filtered items are excluded from totals
+- **Quests.** Browse quest rewards by expansion and zone, and filter by quest completion.
+- **Achievements.** Browse rewards by achievement category and check your completion progress.
+- **Vendors.** Browse by expansion and zone, or filter by currency. Shift-click an item on this tab to set or clear its seller's waypoint when coordinates are available.
+- **Drops.** Find boss loot, treasures, other drops, Endeavor rewards, and Shop decor. **Hide Shop Items** also filters this tab.
+- **Professions.** Browse crafted decor and see your collection progress for each profession.
+- **PvP.** Find rewards from battleground and rated-PvP achievements, Honor vendors, and Alterac Valley vendors.
+- **Renown.** Find reputation rewards by expansion and faction, see the standing they require, and locate their vendors.
 
-### In-World Integration
+### Collection progress
 
-- **Vendor Map Pins** - Vendor locations shown directly on the world map with tooltip progress, promotional-stock split, and uncollected item hints
-- **Zone Overlay** - World map overlay showing uncollected decor in the current zone, grouped by source with 3D preview on hover
-- **Endeavors Panel** - Floating panel in neighborhood zones when you have a house or active initiative, showing house XP when applicable, endeavor progress, and recent task completions
-- **Merchant Overlay** - Marks housing decor at any vendor with an HC icon and green checkmark for owned items, including expanded merchant layouts that expose more visible item slots
-- **Bag & Bank Overlay** - Marks housing decor in bags, character bank, and warband bank with an HC icon and ownership checkmark
-- **Vendor Tooltip** - Hovering over NPC vendors that sell decor shows your collection progress and uncollected item names
-- **Treasure Hunt Waypoints** - Automatically sets a map waypoint when you accept a Decor Treasure Hunt daily quest
+The **Progress** tab breaks down your visible collection by source, expansion, category, and profession. **Most Progressed** takes you to groups you are close to finishing. The sidebar also shows recent decor gains and placement budgets captured at your own plots. The collection history counts learned decor across the account even when you hide items from the dashboard totals.
 
-## Installation
+### While you play
 
-Download from [CurseForge](https://www.curseforge.com/wow/addons/housing-codex) or [Wago](https://addons.wago.io/addons/housingcodex), or install manually by extracting to your `Interface/AddOns/` folder.
+- **Vendor map pins.** Find sellers with missing decor on the world map. Hover a pin for stock and collection details.
+- **Zone overlay.** See missing decor on the map you are viewing, grouped by source. Expand the panel and hover an item for a 3D preview.
+- **Endeavors panel.** In a neighborhood, see house XP when available, initiative progress, and recent progress on unfinished tasks.
+- **Merchant windows.** An addon icon marks decor for sale. A green checkmark shows which pieces you own.
+- **Bags and banks.** The same markers identify decor in bags, the character bank, and the warband bank.
+- **Vendor tooltips.** Hover over a known decor vendor to see your progress and the names of missing pieces.
+- **Treasure Hunt waypoints.** Accept a supported Decor Treasure Hunt in a housing zone to set a waypoint when automatic waypoints are enabled.
 
-## Usage
+## Help and feedback
 
-Type `/hc` to open, click the minimap button, or set a keybind in WoW's keybinding options. Also available from the addon compartment and any LibDataBroker display addon. `/hc welcome` reopens the onboarding screen, `/hc whatsnew` opens the feature popup, and `/hc version` prints the installed version.
-
-## Feedback
-
-Found a bug or have a feature request? [Open an issue](https://github.com/Daeveren/HousingCodexLive/issues).
+Type `/hc help` for the command list, `/hc welcome` to reopen the introduction, or `/hc whatsnew` for the feature showcase. If the catalog fails to load, `/hc retry` starts a fresh load. For a bug report, include the output of `/hc version` and any catalog diagnostics it prints. [Report an issue or request a feature](https://github.com/Daeveren/HousingCodexLive/issues).
