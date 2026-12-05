@@ -2,6 +2,15 @@
 
 All notable changes to Housing Codex.
 
+**3.6.15** (2026-12-05)
+
+**Changed**
+- Updated Legion decor drop sources
+- Added map waypoints for more Shadowlands decor vendors
+
+**Fixed**
+- Veiled Argunite prices now show the currency icon and localized name
+
 **3.6.14** (2026-12-02)
 
 **Changed**

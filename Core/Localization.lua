@@ -80,6 +80,7 @@ local CURRENCY_NAME_TO_ID = {
     ["Twilight's Blade Insignia"] = 3319,
     ["Unalloyed Abundance"] = 3377,
     ["Undercoin"] = 2803,
+    ["Veiled Argunite"] = 1508,
     ["Voidlight Marl"] = 3316,
     ["War Resources"] = 1560,
 }
