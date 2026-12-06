@@ -117,6 +117,22 @@ local function IsIncompleteProgress(owned, total, promoOwned, promoTotal)
     return pt > 0 and (promoOwned or 0) < pt
 end
 
+-- Fully collected means something to sell and nothing missing, promo stock included
+-- (matching the NPC tooltip), so a desaturated pin never lists missing decor.
+local function IsFullyCollected(owned, total, promoOwned, promoTotal)
+    local pt = promoTotal or 0
+    return (total > 0 or pt > 0) and owned >= total and (promoOwned or 0) >= pt
+end
+
+-- Vendors that pass IsIncompleteProgress always show. The opt-in world map menu option
+-- adds every other vendor with stock; IsFullyCollected decides which of them draw desaturated.
+local function ShouldShowVendorPin(owned, total, promoOwned, promoTotal, showCompleted)
+    if IsIncompleteProgress(owned, total, promoOwned, promoTotal) then
+        return true
+    end
+    return showCompleted and (total > 0 or (promoTotal or 0) > 0)
+end
+
 local function GetOrCreateZoneCluster(clustersByZone, zoneMapID)
     local cluster = clustersByZone[zoneMapID]
     if cluster then
@@ -129,18 +145,22 @@ local function GetOrCreateZoneCluster(clustersByZone, zoneMapID)
         count = 0,
         owned = 0,
         total = 0,
+        incompleteCount = 0,
         vendors = {},
     }
     clustersByZone[zoneMapID] = cluster
     return cluster
 end
 
-local function AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal)
+local function AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal, isIncomplete)
     cluster.xSum = cluster.xSum + x
     cluster.ySum = cluster.ySum + y
     cluster.count = cluster.count + 1
     cluster.owned = cluster.owned + owned
     cluster.total = cluster.total + total
+    if isIncomplete then
+        cluster.incompleteCount = cluster.incompleteCount + 1
+    end
     cluster.vendors[#cluster.vendors + 1] = {
         npcId = vendorData.npcId,
         npcName = vendorData.npcName,
@@ -171,6 +191,7 @@ local function AppendAggregateEntry(entries, cluster)
         vendorCount = cluster.count,
         isAggregate = true,
         aggregateVendors = cluster.vendors,
+        isComplete = cluster.incompleteCount == 0,
     }
 end
 
@@ -181,6 +202,7 @@ local function BuildPinEntriesForMap(mapID, mapType)
     local clustersByZone = isContinent and {} or nil
     local clustersBySubzone = isZone and {} or nil
     local seenNpcIds = {}
+    local showCompleted = addon.db and addon.db.settings and addon.db.settings.showCompletedVendorMapPins == true
 
     -- Invalidate rect cache on map change (static geometry, safe to persist within same map)
     if pinRectCacheMapID ~= mapID then
@@ -228,14 +250,15 @@ local function BuildPinEntriesForMap(mapID, mapType)
                 if x and y then
                     seenNpcIds[dedupKey] = true
                     local owned, total, _, promoOwned, promoTotal = addon:GetVendorPinProgress(vendorData.npcId)
-                    if IsIncompleteProgress(owned, total, promoOwned, promoTotal) then
+                    if ShouldShowVendorPin(owned, total, promoOwned, promoTotal, showCompleted) then
+                        local isIncomplete = not IsFullyCollected(owned, total, promoOwned, promoTotal)
                         if isContinent then
                             local zoneMapID = addon:GetZoneRootMapID(sourceMapID) or sourceMapID
                             local cluster = GetOrCreateZoneCluster(clustersByZone, zoneMapID)
-                            AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal)
+                            AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal, isIncomplete)
                         elseif isZone and vendorData.uiMapId and vendorData.uiMapId ~= mapID then
                             local cluster = GetOrCreateZoneCluster(clustersBySubzone, vendorData.uiMapId)
-                            AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal)
+                            AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal, isIncomplete)
                         else
                             entries[#entries + 1] = {
                                 vendorData = vendorData,
@@ -245,6 +268,7 @@ local function BuildPinEntriesForMap(mapID, mapType)
                                 y = y,
                                 vendorCount = 1,
                                 isAggregate = false,
+                                isComplete = not isIncomplete,
                             }
                         end
                     end
@@ -272,6 +296,7 @@ local function BuildPinEntriesForMap(mapID, mapType)
                     y = cluster.ySum / cluster.count,
                     vendorCount = 1,
                     isAggregate = false,
+                    isComplete = cluster.incompleteCount == 0,
                 }
             end
         end
@@ -431,7 +456,7 @@ function HousingCodexVendorDataProviderMixin:RefreshAllData(fromOnShow)
     end
 
     for _, entry in ipairs(pinEntries) do
-        local pin = map:AcquirePin(TEMPLATE_NAME, entry.vendorData, entry.owned, entry.total, entry.vendorCount, entry.isAggregate, entry.aggregateVendors)
+        local pin = map:AcquirePin(TEMPLATE_NAME, entry.vendorData, entry.owned, entry.total, entry.vendorCount, entry.isAggregate, entry.aggregateVendors, entry.isComplete)
         pin:SetPosition(entry.x, entry.y)
     end
 end
@@ -485,6 +510,7 @@ function HousingCodexVendorPinMixin:ApplyPOIStyle()
 
     self.HCIcon:SetTexture(VENDOR_PIN_TEXTURE)
     self.HCIcon:SetTexCoord(0, 1, 0, 1)
+    self.HCIcon:SetDesaturated(self.isComplete == true)
 end
 
 function HousingCodexVendorPinMixin:UpdateCountText()
@@ -497,13 +523,14 @@ function HousingCodexVendorPinMixin:UpdateCountText()
     self.CountMaskText:Hide()
 end
 
-function HousingCodexVendorPinMixin:OnAcquired(vendorData, owned, total, vendorCount, isAggregate, aggregateVendors)
+function HousingCodexVendorPinMixin:OnAcquired(vendorData, owned, total, vendorCount, isAggregate, aggregateVendors, isComplete)
     self.vendorData = vendorData
     self.owned = owned or 0
     self.total = total or 0
     self.vendorCount = vendorCount or 1
     self.isAggregate = isAggregate or false
     self.aggregateVendors = aggregateVendors
+    self.isComplete = isComplete or false
 
     self:ApplyPOIStyle()
     self:SetAlpha(GetPinSetting("vendorPinAlpha"))
@@ -521,7 +548,9 @@ function HousingCodexVendorPinMixin:OnReleased()
     self.vendorCount = nil
     self.isAggregate = nil
     self.aggregateVendors = nil
+    self.isComplete = nil
     self.HCIcon:SetTexture(nil)
+    self.HCIcon:SetDesaturated(false)
     self:UpdateCountText()
     self:SetAlpha(1)
     self:SetScalingLimits(C.SCALE_FACTOR, C.SCALE_MIN, C.SCALE_MAX)

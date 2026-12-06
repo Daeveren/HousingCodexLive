@@ -11,6 +11,14 @@ local _, addon = ...
 --------------------------------------------------------------------------------
 HousingCodexWorldMapButtonMixin = {}
 
+local function RefreshVisibleVendorPins()
+    local provider = addon.vendorMapProvider
+    if not provider then return end
+    if addon.IsFrameShown(provider:GetMap()) then
+        provider:RefreshAllData()
+    end
+end
+
 function HousingCodexWorldMapButtonMixin:OnLoad()
 end
 
@@ -102,13 +110,16 @@ function HousingCodexWorldMapButtonMixin:Refresh()
             function() return db.settings.showVendorMapPins end,
             function()
                 db.settings.showVendorMapPins = not db.settings.showVendorMapPins
-                local provider = addon.vendorMapProvider
-                if provider then
-                    local map = provider:GetMap()
-                    if addon.IsFrameShown(map) then
-                        provider:RefreshAllData()
-                    end
-                end
+                RefreshVisibleVendorPins()
+            end
+        )
+
+        rootDescription:CreateCheckbox(
+            L["VENDOR_PINS_SHOW_COMPLETED"],
+            function() return db.settings.showCompletedVendorMapPins end,
+            function()
+                db.settings.showCompletedVendorMapPins = not db.settings.showCompletedVendorMapPins
+                RefreshVisibleVendorPins()
             end
         )
 

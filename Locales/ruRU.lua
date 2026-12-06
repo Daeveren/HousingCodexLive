@@ -578,6 +578,7 @@ L["ZONE_OVERLAY_COLLAPSED_TOOLTIP"] = "Кликните, чтобы увидет
 L["VENDOR_PINS_SECTION_HEADER"] = "Метки торговцев на карте"
 L["VENDOR_PINS_TRANSPARENCY"] = "Прозрачность меток"
 L["VENDOR_PINS_SCALE"] = "Размер меток"
+L["VENDOR_PINS_SHOW_COMPLETED"] = "Показывать полностью собранных торговцев"
 -- VENDOR_PINS_LAYER removed: custom frame levels tainted WorldMapFrame (WoWUIBugs #811)
 L["OPTIONS_ZONE_OVERLAY"] = "Оверлей зоны на карте мира"
 L["OPTIONS_ZONE_OVERLAY_TOOLTIP"] = "Отображать на карте мира панель со списком доступного декора в текущей зоне"

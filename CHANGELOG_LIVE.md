@@ -2,6 +2,14 @@
 
 All notable changes to Housing Codex.
 
+**3.7.0** (2026-12-06)
+
+**Added**
+- NEW feature! Show Fully Collected Vendors option in the world map's Housing Codex menu keeps their pins, greyed out
+
+**Changed**
+- Updated Battle for Azeroth decor vendor data
+
 **3.6.15** (2026-12-05)
 
 **Changed**

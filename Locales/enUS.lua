@@ -577,6 +577,7 @@ L["ZONE_OVERLAY_COLLAPSED_TOOLTIP"] = "Click to see decor items in this zone"
 L["VENDOR_PINS_SECTION_HEADER"] = "Vendor Map Pins"
 L["VENDOR_PINS_TRANSPARENCY"] = "Pin Transparency"
 L["VENDOR_PINS_SCALE"] = "Pin Size"
+L["VENDOR_PINS_SHOW_COMPLETED"] = "Show Fully Collected Vendors"
 -- VENDOR_PINS_LAYER removed: custom frame levels tainted WorldMapFrame (WoWUIBugs #811)
 L["OPTIONS_ZONE_OVERLAY"] = "Show Zone Overlay on World Map"
 L["OPTIONS_ZONE_OVERLAY_TOOLTIP"] = "Display a panel on the world map showing available decor items for the current zone"
