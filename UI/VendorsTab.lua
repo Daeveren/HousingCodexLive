@@ -17,6 +17,10 @@ local DECOR_ROW_HEIGHT = 24
 local ZONE_HEADER_HEIGHT = 28
 local DECOR_ICON_SIZE = 22
 local WAYPOINT_BUTTON_SIZE = 20
+local VENDOR_HEADER_INSET = 4     -- name and progress text distance from the row edges
+local VENDOR_HEADER_GAP = 8       -- space before the waypoint button and the progress text
+local FACTION_ICON_SIZE = 18
+local FACTION_ICON_GAP = 4
 local WAYPOINT_MATCH_EPSILON = CONSTS.WAYPOINT_MATCH_EPSILON
 local WAYPOINT_OWNER_VENDOR_TRACKING = CONSTS.WAYPOINT_OWNER_VENDOR_TRACKING
 local VENDOR_CURRENCY_GOLD_KEY = CONSTS.VENDOR_CURRENCY_GOLD_KEY
@@ -811,6 +815,24 @@ function VendorsTab:CreateVendorPanel(parent)
     scrollBox:SetDataProvider(self.vendorDataProvider)
 end
 
+-- Caps the vendor name (with its class-hall and Timewalking suffixes) so it truncates
+-- before the faction icon, waypoint button and progress text instead of running under them
+local function FitVendorName(frame)
+    local vendorName = frame.vendorName
+    vendorName:SetWidth(0)
+    local reserved = VENDOR_HEADER_INSET * 2 + VENDOR_HEADER_GAP + frame.vendorProgress:GetStringWidth()
+    if frame.waypointBtn:IsShown() then
+        reserved = reserved + WAYPOINT_BUTTON_SIZE + VENDOR_HEADER_GAP
+    end
+    if frame.factionIcon:IsShown() then
+        reserved = reserved + FACTION_ICON_SIZE + FACTION_ICON_GAP
+    end
+    local maxWidth = frame.vendorContainer:GetWidth() - reserved
+    if maxWidth > 0 and vendorName:GetStringWidth() > maxWidth then
+        vendorName:SetWidth(maxWidth)
+    end
+end
+
 function VendorsTab:SetupVendorButton(frame, elementData)
     -- One-time frame setup
     if not frame.initialized then
@@ -868,24 +890,29 @@ function VendorsTab:InitializeVendorFrame(frame)
     frame.vendorContainer = vendorContainer
 
     local vendorName = addon:CreateFontString(vendorContainer, "OVERLAY", "GameFontNormal")
-    vendorName:SetPoint("TOPLEFT", 4, -8)
+    vendorName:SetPoint("TOPLEFT", VENDOR_HEADER_INSET, -8)
     vendorName:SetJustifyH("LEFT")
+    vendorName:SetWordWrap(false)
     frame.vendorName = vendorName
 
     local factionIcon = vendorContainer:CreateTexture(nil, "OVERLAY")
-    factionIcon:SetSize(18, 18)
-    factionIcon:SetPoint("LEFT", vendorName, "RIGHT", 4, 0)
+    factionIcon:SetSize(FACTION_ICON_SIZE, FACTION_ICON_SIZE)
+    factionIcon:SetPoint("LEFT", vendorName, "RIGHT", FACTION_ICON_GAP, 0)
     factionIcon:Hide()
     frame.factionIcon = factionIcon
 
     local vendorProgress = addon:CreateFontString(vendorContainer, "OVERLAY", "GameFontNormal")
-    vendorProgress:SetPoint("TOPRIGHT", -4, -8)
+    vendorProgress:SetPoint("TOPRIGHT", -VENDOR_HEADER_INSET, -8)
     vendorProgress:SetJustifyH("RIGHT")
     frame.vendorProgress = vendorProgress
 
+    vendorContainer:SetScript("OnSizeChanged", function()
+        if frame.npcId then FitVendorName(frame) end
+    end)
+
     local waypointBtn = CreateFrame("Button", nil, vendorContainer)
     waypointBtn:SetSize(WAYPOINT_BUTTON_SIZE, WAYPOINT_BUTTON_SIZE)
-    waypointBtn:SetPoint("RIGHT", vendorProgress, "LEFT", -8, 0)
+    waypointBtn:SetPoint("RIGHT", vendorProgress, "LEFT", -VENDOR_HEADER_GAP, 0)
 
     local waypointIcon = waypointBtn:CreateTexture(nil, "ARTWORK")
     waypointIcon:SetAllPoints()
@@ -1171,6 +1198,7 @@ function VendorsTab:SetupVendorRow(frame, elementData)
         local localizedClass = addon:GetLocalizedClassName(classHall)
         vendorDisplayName = vendorDisplayName .. " " .. colorCode .. "(" .. string.format(L["VENDOR_CLASS_ONLY_SUFFIX"], localizedClass) .. ")|r"
     end
+    vendorDisplayName = vendorDisplayName .. addon.TimewalkingWeek:GetLabelSuffix(elementData.npcId)
     frame.vendorName:SetText(vendorDisplayName)
     addon:SetFontSize(frame.vendorName, 14, "")
     frame.vendorName:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
@@ -1193,6 +1221,7 @@ function VendorsTab:SetupVendorRow(frame, elementData)
         frame.waypointBtn.zoneName = elementData.zoneName
         frame.waypointBtn:Show()
     end
+    FitVendorName(frame)
 
     self:SetupDecorRows(frame, decorIds, elementData.searchText)
 

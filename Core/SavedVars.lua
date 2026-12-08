@@ -128,6 +128,8 @@ local defaults = {
         vendorPinAlpha = 1.0,                -- Vendor pin transparency (0.4 - 1.0)
         vendorPinScale = 1.0,                -- Vendor pin scale multiplier (0.6 - 1.4)
         showCompletedVendorMapPins = false,  -- Also pin vendors whose decor is all collected (desaturated)
+        showOtherFactionVendorMapPins = false, -- Also pin Alliance/Horde-only vendors the current character's faction cannot use
+        hideOffWeekTimewalkingVendorPins = true, -- Hide Timewalking seller pins when the calendar shows their week is not running
         -- vendorPinLayer removed: custom frame levels tainted WorldMapFrame (WoWUIBugs #811)
         autoRotatePreview = true,             -- Auto-rotate 3D preview models
         useTomTom = false,                   -- Use TomTom waypoints instead of native

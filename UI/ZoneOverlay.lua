@@ -479,6 +479,9 @@ local function CreateOverlayFrame()
                         or L["ZONE_OVERLAY_SOURCE_VENDOR"]
                     GameTooltip_SetTitle(tooltip, addon:GetLocalizedNPCName(self.sourceId, self.sourceName), COLOR_VENDOR_NAME)
                     GameTooltip_AddColoredLine(tooltip, locationLine, COLOR_DIM)
+                    if addon.TimewalkingWeek and addon.TimewalkingWeek:IsTimewalkingVendor(self.sourceId) then
+                        GameTooltip_AddColoredLine(tooltip, L["VENDOR_TIMEWALKING_WEEK_ONLY"], addon.TimewalkingWeek:GetLabelColor())
+                    end
                     GameTooltip_AddBlankLineToTooltip(tooltip)
                     GameTooltip_AddInstructionLine(tooltip, L["ZONE_OVERLAY_CLICK_WAYPOINT"])
                     GameTooltip_AddInstructionLine(tooltip, L["ZONE_OVERLAY_CLICK_OPEN_HC"])

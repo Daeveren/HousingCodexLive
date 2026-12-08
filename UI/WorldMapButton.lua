@@ -123,6 +123,24 @@ function HousingCodexWorldMapButtonMixin:Refresh()
             end
         )
 
+        rootDescription:CreateCheckbox(
+            L["VENDOR_PINS_SHOW_OTHER_FACTION"],
+            function() return db.settings.showOtherFactionVendorMapPins end,
+            function()
+                db.settings.showOtherFactionVendorMapPins = not db.settings.showOtherFactionVendorMapPins
+                RefreshVisibleVendorPins()
+            end
+        )
+
+        rootDescription:CreateCheckbox(
+            L["VENDOR_PINS_HIDE_OFF_WEEK_TIMEWALKING"],
+            function() return db.settings.hideOffWeekTimewalkingVendorPins end,
+            function()
+                db.settings.hideOffWeekTimewalkingVendorPins = not db.settings.hideOffWeekTimewalkingVendorPins
+                RefreshVisibleVendorPins()
+            end
+        )
+
         local pinAlphaSubmenu = rootDescription:CreateButton(L["VENDOR_PINS_TRANSPARENCY"])
         for _, pct in ipairs({ 100, 80, 60, 40 }) do
             pinAlphaSubmenu:CreateRadio(

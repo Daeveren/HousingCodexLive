@@ -80,11 +80,14 @@ function addon:GetCityChildMapIDs(zoneMapID)
     return CITY_CHILDREN[zoneMapID]
 end
 
-local function ShouldIncludeFaction(vendorFaction, playerFaction)
+-- True for an Alliance- or Horde-only vendor location the current character cannot use.
+-- The map index keeps every faction; the zone overlay always skips these, and map pins
+-- show them only with the showOtherFactionVendorMapPins setting.
+function addon:IsOtherFactionVendor(vendorFaction)
     if not vendorFaction or vendorFaction == "" or vendorFaction == "Neutral" then
-        return true
+        return false
     end
-    return vendorFaction == playerFaction
+    return vendorFaction ~= (UnitFactionGroup("player") or "")
 end
 
 local function InsertVendorIntoMap(vendorsByMapID, mapID, mapEntry)
@@ -96,11 +99,8 @@ local function InsertVendorIntoMap(vendorsByMapID, mapID, mapEntry)
     table.insert(list, mapEntry)
 end
 
-local function InsertVendorLocation(vendorsByMapID, npcId, vendorName, locData, playerFaction)
+local function InsertVendorLocation(vendorsByMapID, npcId, vendorName, locData)
     if not locData.uiMapId or not locData.x or not locData.y or locData.x <= 0 or locData.y <= 0 then
-        return
-    end
-    if not ShouldIncludeFaction(locData.faction, playerFaction) then
         return
     end
 
@@ -132,14 +132,13 @@ local function BuildVendorMapIndex()
     addon:EnsurePlayerProfessionSkillLines()
 
     local vendorsByMapID = {}
-    local playerFaction = UnitFactionGroup("player") or ""
 
     for npcId, vendorEntry in pairs(addon.vendorIndex) do
         if addon:ShouldShowVendorForPlayerProfessionFilter(npcId) then
             local locations = addon:GetNPCLocations(npcId)
             if locations then
                 for _, locData in ipairs(locations) do
-                    InsertVendorLocation(vendorsByMapID, npcId, vendorEntry.npcName, locData, playerFaction)
+                    InsertVendorLocation(vendorsByMapID, npcId, vendorEntry.npcName, locData)
                 end
             end
         end

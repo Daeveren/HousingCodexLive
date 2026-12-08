@@ -2,6 +2,18 @@
 
 All notable changes to Housing Codex.
 
+**3.8.0** (2026-12-07)
+
+**Added**
+- NEW feature! Hide Timewalking Vendors Outside Their Week option in the world map's Housing Codex menu, on by default
+- NEW feature! Show Other Faction's Vendors option in the world map's Housing Codex menu, with the faction needed in the pin tooltip
+
+**Changed**
+- Timewalking vendors are marked "Timewalking Week Only" in the Vendors tab and map tooltips
+
+**Fixed**
+- Long vendor names in the Vendors tab no longer overlap the waypoint button
+
 **3.7.0** (2026-12-06)
 
 **Added**

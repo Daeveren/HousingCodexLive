@@ -195,6 +195,12 @@ local function AppendAggregateEntry(entries, cluster)
     }
 end
 
+-- One gate for every use of the off-week Timewalking filter
+local function IsOffWeekHidingEnabled()
+    return addon.TimewalkingWeek ~= nil and addon.db ~= nil and addon.db.settings ~= nil
+        and addon.db.settings.hideOffWeekTimewalkingVendorPins == true
+end
+
 local function BuildPinEntriesForMap(mapID, mapType)
     local entries = {}
     local isContinent = mapType == Enum.UIMapType.Continent
@@ -203,6 +209,12 @@ local function BuildPinEntriesForMap(mapID, mapType)
     local clustersBySubzone = isZone and {} or nil
     local seenNpcIds = {}
     local showCompleted = addon.db and addon.db.settings and addon.db.settings.showCompletedVendorMapPins == true
+    local timewalkingWeek = addon.TimewalkingWeek
+    local hideOffWeekTimewalking = IsOffWeekHidingEnabled()
+    if hideOffWeekTimewalking then
+        timewalkingWeek:Refresh()
+    end
+    local showOtherFaction = addon.db and addon.db.settings and addon.db.settings.showOtherFactionVendorMapPins == true
 
     -- Invalidate rect cache on map change (static geometry, safe to persist within same map)
     if pinRectCacheMapID ~= mapID then
@@ -225,7 +237,9 @@ local function BuildPinEntriesForMap(mapID, mapType)
         for _, vendorData in ipairs(vendors) do
             local sourceMapID = vendorData.uiMapId
             local dedupKey = vendorData.npcId .. ":" .. (sourceMapID or 0)
-            if not seenNpcIds[dedupKey] then
+            local offWeek = hideOffWeekTimewalking and timewalkingWeek:IsVendorOffWeek(vendorData.npcId)
+            local hiddenFaction = not showOtherFaction and addon:IsOtherFactionVendor(vendorData.faction)
+            if not seenNpcIds[dedupKey] and not offWeek and not hiddenFaction then
                 -- Resolve map rect once per unique source map
                 if sourceMapID and not pinRectCache[sourceMapID] then
                     if sourceMapID == mapID then
@@ -321,6 +335,17 @@ local function IsAggregateVendorPin(pin)
     return pin.isAggregate and pin.aggregateVendors and #pin.aggregateVendors > 1
 end
 
+-- Tooltip note for a vendor only the other faction can use: text and faction colour
+local function GetOtherFactionNote(faction)
+    if not addon:IsOtherFactionVendor(faction) then return nil end
+    if faction == "Alliance" then
+        return L["VENDOR_PIN_OTHER_FACTION_ALLIANCE"], L["VENDOR_PIN_FACTION_ALLIANCE"], COLOR_ALLIANCE
+    elseif faction == "Horde" then
+        return L["VENDOR_PIN_OTHER_FACTION_HORDE"], L["VENDOR_PIN_FACTION_HORDE"], COLOR_HORDE
+    end
+    return nil
+end
+
 local function AddBulletedTooltipLine(tooltip, text)
     GameTooltip_AddColoredLine(tooltip, TOOLTIP_LIST_INDENT .. TOOLTIP_LIST_BULLET .. text, COLOR_ITEM_LIST, false)
 end
@@ -343,6 +368,36 @@ local function ScheduleRefresh(provider)
             return
         end
         provider:RefreshAllData()
+    end)
+end
+
+local function CancelTimewalkingRetry(provider)
+    if provider.timewalkingRetryTimer then
+        provider.timewalkingRetryTimer:Cancel()
+        provider.timewalkingRetryTimer = nil
+    end
+end
+
+-- While the Timewalking calendar answer is unknown (every seller pinned) and the map is
+-- open, re-read the calendar each time the retry window passes, and redraw only once an
+-- answer arrives. GetRetryDelay() is meaningful only after Refresh(): the pin build runs
+-- it before this is scheduled, and the timer runs it before re-arming.
+local function ScheduleTimewalkingRetry(provider)
+    if provider.timewalkingRetryTimer or not IsOffWeekHidingEnabled()
+        or not addon.IsFrameShown(provider:GetMap()) then
+        return
+    end
+    local delay = addon.TimewalkingWeek:GetRetryDelay()
+    if not delay then return end
+    provider.timewalkingRetryTimer = C_Timer.NewTimer(delay, function()
+        provider.timewalkingRetryTimer = nil
+        if not IsOffWeekHidingEnabled() or not addon.IsFrameShown(provider:GetMap()) then return end
+        addon.TimewalkingWeek:Refresh()
+        if addon.TimewalkingWeek:GetRetryDelay() then
+            ScheduleTimewalkingRetry(provider) -- still unknown: check again later, no redraw
+        else
+            ScheduleRefresh(provider)
+        end
     end)
 end
 
@@ -405,10 +460,12 @@ end
 
 function HousingCodexVendorDataProviderMixin:OnHide()
     UnregisterProviderListeners(self)
+    CancelTimewalkingRetry(self)
 end
 
 function HousingCodexVendorDataProviderMixin:OnRemoved(owningMap)
     UnregisterProviderListeners(self)
+    CancelTimewalkingRetry(self)
     self.refreshPending = false
     self:RemoveAllData()
     MapCanvasDataProviderMixin.OnRemoved(self, owningMap)
@@ -451,6 +508,7 @@ function HousingCodexVendorDataProviderMixin:RefreshAllData(fromOnShow)
     end
 
     local pinEntries = BuildPinEntriesForMap(mapID, mapInfo.mapType)
+    ScheduleTimewalkingRetry(self)
     if #pinEntries == 0 then
         return
     end
@@ -596,6 +654,11 @@ function HousingCodexVendorPinMixin:OnMouseEnter()
             else
                 vendorEntry = string.format(L["VENDOR_PIN_VENDOR_ENTRY"], name, vendor.owned, vendor.total)
             end
+            local _, factionLabel, factionColor = GetOtherFactionNote(vendor.faction)
+            if factionLabel then
+                vendorEntry = vendorEntry .. " " .. factionColor:WrapTextInColorCode("(" .. factionLabel .. ")")
+            end
+            vendorEntry = vendorEntry .. addon.TimewalkingWeek:GetLabelSuffix(vendor.npcId)
             AddBulletedTooltipLine(tooltip, vendorEntry)
         end
 
@@ -614,12 +677,20 @@ function HousingCodexVendorPinMixin:OnMouseEnter()
 
     GameTooltip_SetTitle(tooltip, vendorName, COLOR_GOLD)
 
+    local otherFactionNote, _, otherFactionColor = GetOtherFactionNote(self.vendorData.faction)
+    if otherFactionNote then
+        GameTooltip_AddColoredLine(tooltip, otherFactionNote, otherFactionColor)
+    end
+
     local zoneCache = addon.vendorZoneCache and addon.vendorZoneCache[self.vendorData.npcId]
     local classHall = zoneCache and addon:GetClassHallAnnotation(zoneCache.zoneName)
     if classHall then
         local cr, cg, cb = addon:GetClassColorRGB(classHall)
         local localizedClass = addon:GetLocalizedClassName(classHall)
         GameTooltip_AddColoredLine(tooltip, string.format(L["VENDOR_CLASS_ONLY_SUFFIX"], localizedClass), CreateColor(cr, cg, cb, 1))
+    end
+    if addon.TimewalkingWeek and addon.TimewalkingWeek:IsTimewalkingVendor(self.vendorData.npcId) then
+        GameTooltip_AddColoredLine(tooltip, L["VENDOR_TIMEWALKING_WEEK_ONLY"], addon.TimewalkingWeek:GetLabelColor())
     end
 
     local progressColor = GetProgressColor(owned, total)
@@ -644,10 +715,13 @@ function HousingCodexVendorPinMixin:OnMouseEnter()
         end
     end
 
-    if self.vendorData.faction == "Alliance" then
-        GameTooltip_AddColoredLine(tooltip, L["VENDOR_PIN_FACTION_ALLIANCE"], COLOR_ALLIANCE)
-    elseif self.vendorData.faction == "Horde" then
-        GameTooltip_AddColoredLine(tooltip, L["VENDOR_PIN_FACTION_HORDE"], COLOR_HORDE)
+    -- An other-faction vendor already says so under the title
+    if not otherFactionNote then
+        if self.vendorData.faction == "Alliance" then
+            GameTooltip_AddColoredLine(tooltip, L["VENDOR_PIN_FACTION_ALLIANCE"], COLOR_ALLIANCE)
+        elseif self.vendorData.faction == "Horde" then
+            GameTooltip_AddColoredLine(tooltip, L["VENDOR_PIN_FACTION_HORDE"], COLOR_HORDE)
+        end
     end
 
     GameTooltip_AddBlankLineToTooltip(tooltip)

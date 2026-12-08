@@ -437,7 +437,7 @@ function addon:GetZoneDecorItems(mapID)
         if not mapVendors then return end
         for _, vendorPin in ipairs(mapVendors) do
             local vendor = self.vendorIndex and self.vendorIndex[vendorPin.npcId]
-            if vendor and vendor.decorIds then
+            if vendor and vendor.decorIds and not self:IsOtherFactionVendor(vendorPin.faction) then
                 for _, decorId in ipairs(vendor.decorIds) do
                     AddItem(result.vendors, decorId, vendorPin.npcName, vendorPin.npcId, cityName)
                 end
@@ -585,5 +585,13 @@ end
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged)
     if not collectionStateChanged then return end
     addon:InvalidateZoneDecorCache(recordID)
+    addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
+end)
+
+-- A Pandaren choosing a faction changes which vendors IsOtherFactionVendor() skips,
+-- and cached zone results were filtered with the old faction
+addon:RegisterWoWEvent("NEUTRAL_FACTION_SELECT_RESULT", function(success)
+    if success == false then return end
+    addon:InvalidateZoneDecorCache()
     addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
 end)
