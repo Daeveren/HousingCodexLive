@@ -2,6 +2,12 @@
 
 All notable changes to Housing Codex.
 
+**3.8.1** (2026-12-09)
+
+**Changed**
+- Added more Patch 12.1.7 decor sold by older-expansion vendors
+- Added map waypoints for more decor vendors
+
 **3.8.0** (2026-12-07)
 
 **Added**
