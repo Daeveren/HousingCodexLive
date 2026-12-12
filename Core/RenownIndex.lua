@@ -19,6 +19,7 @@ local STANDING_REACTION = {
 -- names for arbitrary target ranks. We ship addon-side translations for known
 -- required ranks.
 local FRIENDSHIP_STANDING_KEYS = {
+    ["Friend"] = "RENOWN_STANDING_FRIEND",
     ["Good Friend"] = "RENOWN_STANDING_GOOD_FRIEND",
 }
 

@@ -2,6 +2,15 @@
 
 All notable changes to Housing Codex.
 
+**3.8.2** (2026-12-12)
+
+**Changed**
+- Updated decor vendor prices across multiple expansions
+- Updated Midnight decor drop sources
+- Updated reputation requirements and promotional decor sources
+- Updated recipe sources and skill requirements in the Professions tab
+- Updated Patch 12.1.5 decor in the "Added in patch" filter and search
+
 **3.8.1** (2026-12-09)
 
 **Changed**
