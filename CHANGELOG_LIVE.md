@@ -2,6 +2,16 @@
 
 All notable changes to Housing Codex.
 
+**3.8.3** (2026-12-14)
+
+**Changed**
+- Improved wording across the addon
+- Improved translations and shortened labels for non-English clients
+- Updated Founder's Point vendor data
+
+**Fixed**
+- Improved vendor sorting and search in the PvP tab for non-English clients
+
 **3.8.2** (2026-12-12)
 
 **Changed**

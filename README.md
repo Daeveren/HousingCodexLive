@@ -15,12 +15,12 @@ Type `/hc` or left-click the Housing Codex minimap button to open the window. Ri
 - **Decor grid.** Browse by category or search by name. With the default filters, searches of three or more characters can also find vendor and faction names or an exact patch such as `12.1.5`. Chinese and Korean clients use Blizzard's search.
 - **3D preview.** Select a piece to inspect its model, source, size, dye options, and patch when known.
 - **Filters.** Narrow the grid by ownership, wishlist, promotional stock, vendor currency, patch, tracking availability, indoor or outdoor use, dyes, first-acquisition bonus, or catalog tags. Turn on **Hide Shop Items** to exclude shop decor.
-- **Wishlist and hidden items.** Star an item to save it to your wishlist. To hide it from Housing Codex lists, right-click and choose **Hide this item**. Restore it under `/hc settings` › **See Hidden Items**.
+- **Wishlist and hidden items.** Star an item to save it. Shift-click it in the wishlist to remove it. To hide it from Housing Codex lists, right-click and choose **Hide this item**. Restore it under `/hc settings` › **See Hidden Items**.
 - **Item controls.** Shift-click a trackable tile to start or stop Blizzard's decor tracking. Right-click for **Link to Chat** or **Copy Wowhead Link**.
 
 ### Source tabs
 
-- **Quests.** Browse quest rewards by expansion and zone, and filter by quest completion.
+- **Quests.** Browse rewards by expansion and zone. **Incomplete** shows quests with rewards you still need. **Complete** shows quests whose decor you already have.
 - **Achievements.** Browse rewards by achievement category and check your completion progress.
 - **Vendors.** Browse by expansion and zone, or filter by currency. Shift-click an item on this tab to set or clear its seller's waypoint when coordinates are available.
 - **Drops.** Find boss loot, treasures, other drops, Endeavor rewards, and Shop decor. **Hide Shop Items** also filters this tab.

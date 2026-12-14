@@ -1,12 +1,12 @@
 ## Interface: 120105, 120107
 ## Title: |cffffd100Housing|r |cffff8000Codex|r
-## Notes: Decor discovery and inspection addon for WoW Housing
-## Notes-deDE: Addon zur Entdeckung und Ansicht von Dekorationen für WoW-Behausungen
-## Notes-frFR: Extension de découverte et d'inspection des décorations pour WoW Logement
-## Notes-ruRU: Аддон для поиска и просмотра предметов декора жилищ WoW
-## Notes-zhCN: 魔兽世界住宅装饰发现和查看插件
+## Notes: Find decor for your home, preview it in 3D, and see where to get it.
+## Notes-deDE: Finde Dekor für dein Zuhause, sieh es dir in 3D an und erfahre, wo du es bekommst.
+## Notes-frFR: Trouvez des décors pour votre logis, visualisez-les en 3D et découvrez comment les obtenir.
+## Notes-ruRU: Ищите декор для дома, рассматривайте его в 3D и узнавайте, где его получить.
+## Notes-zhCN: 查找住宅装饰，查看 3D 预览并了解获取方式。
 ## Author: Daev
-## Version: 3.8.2
+## Version: 3.8.3
 ## SavedVariables: HousingCodexDB
 ## IconTexture: Interface\AddOns\HousingCodex\HC
 ## AddonCompartmentFunc: HousingCodex_OnAddonCompartmentClick

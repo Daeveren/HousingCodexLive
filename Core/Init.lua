@@ -251,6 +251,7 @@ addon.CONSTANTS = {
         SEARCH_DEBOUNCE = 0.2,           -- Search input debounce (heavier API call)
         OWNERSHIP_REFRESH_DEBOUNCE = 0.1, -- Collection state change coalescing
         QUEST_REFRESH_DEBOUNCE = 0.1,     -- Quest event coalescing (completion + cache invalidation)
+        PVP_NAME_RETRIES = { 0.25, 1, 3 }, -- NPC tooltip names can arrive after the initial list
         STORAGE_UPDATE_DEBOUNCE = 0.5,    -- Housing storage event coalescing
         HISTORY_DEBOUNCE = 2.0,           -- Collection-history snapshot coalescing
         BUDGET_CAPTURE_DEBOUNCE = 0.05,   -- Coalesce bursts before the first placement-budget retry

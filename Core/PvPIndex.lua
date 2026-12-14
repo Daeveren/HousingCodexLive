@@ -50,8 +50,42 @@ addon.pvpHierarchy = {}
 addon.pvpIndexBuilt = false
 addon.pvpCategoryProgressCache = {}
 
+function addon:GetPvPSourceDisplayName(source)
+    if source.sourceCategory == "vendors" then
+        return source.vendorDisplayName or source.sourceName or L["UNKNOWN"]
+    end
+    return self:GetLocalizedSourceName(source.sourceName) or L["UNKNOWN"]
+end
+
 local function SortBySourceName(a, b)
-    return (addon:GetLocalizedSourceName(a.sourceName) or "") < (addon:GetLocalizedSourceName(b.sourceName) or "")
+    local left = addon:GetPvPSourceDisplayName(a)
+    local right = addon:GetPvPSourceDisplayName(b)
+    if left ~= right then return left < right end
+    return (a.npcId or a.achievementID or a.sourceKey) < (b.npcId or b.achievementID or b.sourceKey)
+end
+
+-- Resolve once before sorting. A name arriving during table.sort must not
+-- change the comparison order, or the raw source key used for selection.
+function addon:RefreshPvPVendorNames()
+    local vendors = self.pvpHierarchy.vendors
+    if not vendors then return false, false end
+    local pending, changed = false, false
+    for _, source in ipairs(vendors.sources) do
+        if not source.vendorDisplayName then
+            local name = self:GetLocalizedNPCName(source.npcId)
+            if name then
+                source.vendorDisplayName = name
+                changed = true
+            else
+                pending = true
+            end
+        end
+    end
+    if changed or not vendors.sorted then
+        table.sort(vendors.sources, SortBySourceName)
+        vendors.sorted = true
+    end
+    return pending, changed
 end
 
 function addon:GetPvPSourceCategoryInfo(category)
@@ -128,8 +162,8 @@ function addon:BuildPvPIndex()
     end
 
     if #vendorSources > 0 then
-        table.sort(vendorSources, SortBySourceName)
         self.pvpHierarchy["vendors"] = { sources = vendorSources }
+        self:RefreshPvPVendorNames()
     end
 
     -- 3. Scan DropSourceData["encounter"] and ["drop"] for PvP drop keywords

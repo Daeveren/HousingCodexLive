@@ -23,6 +23,27 @@ local PvPTab = addon.PvPTab
 Mixin(PvPTab, addon.TabBaseMixin)
 PvPTab.tabName = "PvPTab"
 
+-- A single bounded retry chain while visible. Subsequent list builds also
+-- retry any unresolved names, including after a hide or catalog rebuild.
+local nameRetryPending = false
+local function RefreshVendorOrder(attempt)
+    local pending, changed = addon:RefreshPvPVendorNames()
+    if pending and attempt < #CONSTS.TIMER.PVP_NAME_RETRIES then
+        nameRetryPending = true
+        C_Timer.After(CONSTS.TIMER.PVP_NAME_RETRIES[attempt + 1], function()
+            nameRetryPending = false
+            if PvPTab:IsShown() and addon.pvpIndexBuilt then
+                RefreshVendorOrder(attempt + 1)
+            end
+        end)
+    end
+    if changed and attempt > 0 then
+        nameRetryPending = true
+        PvPTab:RefreshDisplay()
+        nameRetryPending = pending and attempt < #CONSTS.TIMER.PVP_NAME_RETRIES
+    end
+end
+
 PvPTab.cfg = {
     dbKey                 = "pvp",
     indexBuiltFlag        = "pvpIndexBuilt",
@@ -33,7 +54,10 @@ PvPTab.cfg = {
     filterPrefix          = "PVP",
 
     getSortedCategories   = function() return addon:GetSortedPvPCategories() end,
-    getSourcesForCategory = function(cat) return addon:GetPvPSourcesForCategory(cat) end,
+    getSourcesForCategory = function(cat)
+        if cat == "vendors" and not nameRetryPending then RefreshVendorOrder(0) end
+        return addon:GetPvPSourcesForCategory(cat)
+    end,
     getCategoryInfo       = function(cat) return addon:GetPvPSourceCategoryInfo(cat) end,
     getCategoryProgress   = function(cat) return addon:GetPvPCategoryCollectionProgress(cat) end,
     getSourceCount        = function() return addon:GetPvPSourceCount() end,
@@ -86,12 +110,7 @@ function PvPTab:SetupSourceRow(frame, elementData)
     frame.decorContainer:Show()
     frame.decorContainer:SetHeight(decorCount * DECOR_ROW_HEIGHT)
 
-    local displayName
-    if elementData.sourceCategory == "vendors" and elementData.npcId then
-        displayName = addon:GetLocalizedNPCName(elementData.npcId, elementData.sourceName) or L["UNKNOWN"]
-    else
-        displayName = addon:GetLocalizedSourceName(elementData.sourceName) or L["UNKNOWN"]
-    end
+    local displayName = addon:GetPvPSourceDisplayName(elementData)
     local tooltipHint = displayName
 
     if elementData.sourceCategory == "achievements" and elementData.achievementID then
@@ -134,13 +153,7 @@ function PvPTab:SourceMatchesSearch(sourceData, searchText, category)
         return true
     end
 
-    -- Vendor NPC name vs generic localized name
-    local localizedName
-    if sourceData.sourceCategory == "vendors" and sourceData.npcId then
-        localizedName = addon:GetLocalizedNPCName(sourceData.npcId, sourceData.sourceName)
-    else
-        localizedName = addon:GetLocalizedSourceName(sourceData.sourceName)
-    end
+    local localizedName = addon:GetPvPSourceDisplayName(sourceData)
     if localizedName and localizedName ~= sourceData.sourceName and addon:NormalizeSearchText(localizedName):find(searchText, 1, true) then
         return true
     end
