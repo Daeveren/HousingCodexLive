@@ -941,8 +941,9 @@ function TabBaseMixin:SetupDecorRows(frame, decorIds)
                 if r.isCollected then
                     GameTooltip:AddLine(addon.L["FILTER_COLLECTED"], 0.4, 0.9, 0.4)
                 end
-                if not r.record and r.sourceTooltipHint and r.sourceTooltipHint ~= "" then
-                    GameTooltip:AddLine(r.sourceTooltipHint, 0.7, 0.7, 0.7, true)
+                local hint = r.sourceTooltipHint
+                if hint and hint ~= "" and (not r.record or hint:find("\n", 1, true)) then
+                    GameTooltip:AddLine(hint, 0.7, 0.7, 0.7, true)
                 end
                 GameTooltip:Show()
             end)

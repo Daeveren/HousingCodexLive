@@ -115,8 +115,9 @@ function DropsTab:SetupSourceRow(frame, elementData)
     frame.decorContainer:SetHeight(decorCount * DECOR_ROW_HEIGHT)
 
     local displayName = addon:GetLocalizedSourceName(elementData.sourceName) or L["UNKNOWN"]
+    -- Multiline sources keep their full searchable description in the item tooltip.
     frame.sourceTooltipHint = displayName
-    frame.sourceName:SetText(displayName)
+    frame.sourceName:SetText(displayName:match("^[^\n]+") or displayName)
     frame.sourceName:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
     addon:SetFontSize(frame.sourceName, 14, "")
 

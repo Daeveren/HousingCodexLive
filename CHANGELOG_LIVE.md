@@ -2,6 +2,12 @@
 
 All notable changes to Housing Codex.
 
+**3.8.4** (2026-12-15)
+
+**Changed**
+- Updated 149 decor vendor prices across multiple expansions
+- Improved Argus treasure chest details in Drops, Preview and Wishlist
+
 **3.8.3** (2026-12-14)
 
 **Changed**

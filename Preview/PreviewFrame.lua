@@ -266,10 +266,36 @@ local function GetNativeSourceItemCostID(record)
     return questSource and NATIVE_SOURCE_ITEM_COST_BY_QUEST_ID[questSource.questId] or nil
 end
 
+local function FormatSourceLine(label, value)
+    if not label or label == "" or not value or value == "" then return nil end
+    return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. value
+end
+
+-- Multiline drop names have a short heading followed by localized location (source)
+-- rows. Keep this display-only so the catalog, search index and tooltips stay intact.
+local function AddDropDetails(sourceText, recordID)
+    local drop = addon:GetDropSourceText(recordID)
+    if not drop or drop == sourceText then return sourceText end
+    local heading, details = drop:match("^([^\n]+)\n(.+)$")
+    if not details or sourceText:find(details, 1, true) then return sourceText end
+    details = details:gsub("([^\n]+) %(([^\n]+)%)", FormatSourceLine)
+    if sourceText:find(details, 1, true) then return sourceText end
+
+    -- Expand a plain location after Blizzard's label only when the heading includes
+    -- it. Preserve richer sources (including links) and append the locations below.
+    heading = heading:match("|r(.+)$") or heading
+    local place = sourceText:match(":%s*([^|\n]+)$") or sourceText:match("|r%s*([^|\n]+)$")
+    if place and heading:find(place, 1, true) then
+        sourceText = sourceText:sub(1, -#place - 1) .. heading
+    end
+    return sourceText .. "\n" .. details
+end
+
 function addon:FormatNativeSourceText(record)
     local sourceText = record and record.sourceText
     if not sourceText or sourceText == "" then return sourceText end
 
+    sourceText = AddDropDetails(sourceText, record.recordID)
     local itemID = GetNativeSourceItemCostID(record)
     local hasTexture = sourceText:find("|T", 1, true) or sourceText:find("|A", 1, true)
     if not itemID or not hasTexture then return sourceText end
@@ -327,11 +353,6 @@ local function FormatSelectedVendorCost(vendorDetails)
     return FormatVendorCostComponent(vendorDetails.cost, vendorDetails.currencyName)
 end
 
-local function FormatSelectedVendorSourceLine(label, value)
-    if not label or label == "" or not value or value == "" then return nil end
-    return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. value
-end
-
 local function HasMultipleDefaultVendors(vendorDetails)
     return vendorDetails
         and vendorDetails.contextKind == "default"
@@ -348,7 +369,7 @@ local function FormatCompactVendorSourceLine(vendorDetails)
     local costText = FormatSelectedVendorCost(vendorDetails)
     if costText then parts[#parts + 1] = costText end
 
-    return FormatSelectedVendorSourceLine(
+    return FormatSourceLine(
         addon.L["DETAILS_SOURCE_VENDOR"],
         table.concat(parts, " — ")
     )
@@ -396,7 +417,7 @@ local function FormatSelectedVendorSource(vendorDetails, recordID)
         category = category .. " - " .. (addon.L["SOURCE_PROMOTIONAL"] or "Promotional")
     end
 
-    local categoryLine = FormatSelectedVendorSourceLine(addon.L["DETAILS_SOURCE_CATEGORY"], category)
+    local categoryLine = FormatSourceLine(addon.L["DETAILS_SOURCE_CATEGORY"], category)
     if categoryLine then table.insert(lines, categoryLine) end
 
     if HasMultipleDefaultVendors(vendorDetails) then
@@ -405,20 +426,20 @@ local function FormatSelectedVendorSource(vendorDetails, recordID)
             if vendorLine then table.insert(lines, vendorLine) end
         end
     else
-        local vendorLine = FormatSelectedVendorSourceLine(
+        local vendorLine = FormatSourceLine(
             addon.L["DETAILS_SOURCE_VENDOR"],
             vendorDetails.vendorName
         )
         if vendorLine then table.insert(lines, vendorLine) end
 
-        local zoneLine = FormatSelectedVendorSourceLine(
+        local zoneLine = FormatSourceLine(
             addon.L["DETAILS_SOURCE_ZONE"],
             vendorDetails.zoneName
         )
         if zoneLine then table.insert(lines, zoneLine) end
 
         local costText = FormatSelectedVendorCost(vendorDetails)
-        local costLine = FormatSelectedVendorSourceLine(addon.L["DETAILS_SOURCE_COST"], costText)
+        local costLine = FormatSourceLine(addon.L["DETAILS_SOURCE_COST"], costText)
         if costLine then table.insert(lines, costLine) end
     end
 
