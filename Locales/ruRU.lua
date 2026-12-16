@@ -742,6 +742,8 @@ SN["BlizzCon 2026 Twitch / YouTube reward (4 hours; claim to unlock extra copies
 SN["BlizzCon 2026 in-game goodies"] = "Внутриигровые подарки BlizzCon 2026"
 SN["Brewfest (seasonal event)"] = "Хмельной фестиваль (сезонное событие)"
 SN["Hallow's End (seasonal event)"] = "Тыквовин (сезонное событие)"
+SN["Feast of Winter Veil (seasonal event)"] = "Зимний Покров (сезонное событие)"
+SN["Click Greatfeather Pepe on the cart (Ironforge or Orgrimmar)"] = "Пепе Большое Перо (Зимний Покров)\nНажмите на Пепе на повозке в Стальгорне или Оргриммаре."
 SN["Hallow's End vendors"] = "Торговцы Тыквовина"
 SN["Darkshore Rares"] = "Редкие противники: Темные берега"
 SN["Delve Treasure Chests"] = "Сундуки с сокровищами из вылазок"

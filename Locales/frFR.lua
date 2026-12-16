@@ -739,6 +739,8 @@ SN["BlizzCon 2026 Twitch / YouTube reward (4 hours; claim to unlock extra copies
 SN["BlizzCon 2026 in-game goodies"] = "Bonus en jeu de la BlizzCon 2026"
 SN["Brewfest (seasonal event)"] = "Fête des Brasseurs (événement saisonnier)"
 SN["Hallow's End (seasonal event)"] = "Sanssaint (événement saisonnier)"
+SN["Feast of Winter Veil (seasonal event)"] = "Voile d'hiver (événement saisonnier)"
+SN["Click Greatfeather Pepe on the cart (Ironforge or Orgrimmar)"] = "Pépé Plume-Prodigieuse (Voile d'hiver)\nCliquez sur Pépé sur le chariot à Forgefer ou à Orgrimmar."
 SN["Hallow's End vendors"] = "Marchands de la Sanssaint"
 SN["Darkshore Rares"] = "Rares de Sombrivage"
 SN["Delve Treasure Chests"] = "Coffres au trésor des gouffres"

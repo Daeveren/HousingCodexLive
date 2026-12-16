@@ -737,6 +737,8 @@ SN["BlizzCon 2026 Twitch / YouTube reward (4 hours; claim to unlock extra copies
 SN["BlizzCon 2026 in-game goodies"] = "BlizzCon 2026游戏内福利"
 SN["Brewfest (seasonal event)"] = "美酒节（节日活动）"
 SN["Hallow's End (seasonal event)"] = "万圣节（节日活动）"
+SN["Feast of Winter Veil (seasonal event)"] = "冬幕节（节日活动）"
+SN["Click Greatfeather Pepe on the cart (Ironforge or Orgrimmar)"] = "佩佩爷爷（冬幕节）\n点击铁炉堡或奥格瑞玛货车上的佩佩爷爷。"
 SN["Hallow's End vendors"] = "万圣节商人"
 SN["Darkshore Rares"] = "黑海岸稀有精英"
 SN["Delve Treasure Chests"] = "地下堡宝箱"

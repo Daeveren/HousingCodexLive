@@ -2,6 +2,13 @@
 
 All notable changes to Housing Codex.
 
+**3.8.5** (2026-12-16)
+
+**Changed**
+- Added Winter Veil decor vendors, prices and map waypoints
+- Added a Winter Veil decor source in the Drops tab
+- Winter Veil decor now shows in the "Added in patch" filter
+
 **3.8.4** (2026-12-15)
 
 **Changed**

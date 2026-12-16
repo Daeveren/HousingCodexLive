@@ -741,6 +741,8 @@ SN["BlizzCon 2026 Twitch / YouTube reward (4 hours; claim to unlock extra copies
 SN["BlizzCon 2026 in-game goodies"] = "BlizzCon 2026 in-game goodies"
 SN["Brewfest (seasonal event)"] = "Brewfest (seasonal event)"
 SN["Hallow's End (seasonal event)"] = "Hallow's End (seasonal event)"
+SN["Feast of Winter Veil (seasonal event)"] = "Feast of Winter Veil (seasonal event)"
+SN["Click Greatfeather Pepe on the cart (Ironforge or Orgrimmar)"] = "Greatfeather Pepe (Winter Veil)\nClick Pepe on the cart in Ironforge or Orgrimmar."
 SN["Hallow's End vendors"] = "Hallow's End vendors"
 SN["Darkshore Rares"] = "Darkshore Rares"
 SN["Delve Treasure Chests"] = "Delve Treasure Chests"
