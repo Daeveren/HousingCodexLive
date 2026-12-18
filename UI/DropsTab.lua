@@ -40,7 +40,6 @@ DropsTab.cfg = {
     emptyNoSourcesDescKey = "DROPS_EMPTY_NO_SOURCES_DESC",
     emptySelectCategoryKey= "DROPS_SELECT_CATEGORY",
     emptyNoResultsKey     = "DROPS_EMPTY_NO_RESULTS",
-    searchFallbackToVisibleCategory = true,
 }
 
 -- Instance state (must be per-tab, not on mixin)
@@ -76,26 +75,40 @@ local function CopySourceDataWithDecorIds(sourceData, decorIds)
     return copy
 end
 
+local function MatchesSearch(text, searchText)
+    return text and addon:NormalizeSearchText(text):find(searchText, 1, true) ~= nil
+end
+
 local function SourceHeaderMatchesSearch(sourceData, searchText, category)
-    if searchText == "" then return true end
-
-    if sourceData.sourceName and addon:NormalizeSearchText(sourceData.sourceName):find(searchText, 1, true) then
-        return true
-    end
-
+    if searchText == "" or MatchesSearch(sourceData.sourceName, searchText) then return true end
     local localizedName = addon:GetLocalizedSourceName(sourceData.sourceName)
-    if localizedName and localizedName ~= sourceData.sourceName
-        and addon:NormalizeSearchText(localizedName):find(searchText, 1, true) then
+    if localizedName ~= sourceData.sourceName and MatchesSearch(localizedName, searchText) then return true end
+
+    local currency = sourceData.currencyName
+    if currency and (MatchesSearch(currency, searchText)
+        or MatchesSearch(addon:GetLocalizedCurrencyName(currency), searchText)) then
         return true
     end
 
     local catInfo = DropsTab.cfg.getCategoryInfo(category)
-    if catInfo then
-        local catLabel = addon:NormalizeSearchText(addon.L[catInfo.labelKey] or "")
-        if catLabel:find(searchText, 1, true) then return true end
+    return catInfo and MatchesSearch(addon.L[catInfo.labelKey], searchText) or false
+end
+
+local function SetDropRowPrice(row, decorId, cost)
+    -- SetupDecorRows resets the tooltip hint, but pooled rows retain their price label.
+    if not cost then
+        if row.dropPrice then row.dropPrice:SetText("") end
+        return
     end
 
-    return false
+    if not row.dropPrice then
+        row.dropPrice = addon:CreateFontString(row, "OVERLAY", "GameFontNormal")
+        row.dropPrice:SetPoint("RIGHT", -4, 0)
+        row.dropPrice:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
+        addon:SetFontSize(row.dropPrice, 12, "")
+    end
+    row.dropPrice:SetText(tostring(cost))
+    row.sourceTooltipHint = addon:WithDropPrice(decorId, row.sourceTooltipHint)
 end
 
 function DropsTab:SetupSourceRow(frame, elementData)
@@ -117,7 +130,10 @@ function DropsTab:SetupSourceRow(frame, elementData)
     local displayName = addon:GetLocalizedSourceName(elementData.sourceName) or L["UNKNOWN"]
     -- Multiline sources keep their full searchable description in the item tooltip.
     frame.sourceTooltipHint = displayName
-    frame.sourceName:SetText(displayName:match("^[^\n]+") or displayName)
+    if elementData.currencyName then
+        displayName = displayName .. " · " .. addon:GetLocalizedCurrencyName(elementData.currencyName)
+    end
+    frame.sourceName:SetText(self:GroupSourceLabel(elementData.sourceCategory, displayName:match("^[^\n]+") or displayName))
     frame.sourceName:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
     addon:SetFontSize(frame.sourceName, 14, "")
 
@@ -129,6 +145,10 @@ function DropsTab:SetupSourceRow(frame, elementData)
     addon:SetFontSize(frame.sourceProgress, 11, "")
 
     self:SetupDecorRows(frame, decorIds)
+    for i, decorId in ipairs(decorIds) do
+        local cost = elementData.itemCosts and elementData.itemCosts[decorId]
+        SetDropRowPrice(frame.decorRows[i], decorId, cost)
+    end
 
     local isSourceSelected = self.selectedCategory == elementData.sourceCategory
         and self.selectedSourceName == elementData.sourceName
@@ -148,7 +168,7 @@ function DropsTab:GetVisibleSourceElement(sourceData, category, filter, searchTe
         local matchingDecorIds = {}
         for _, decorId in ipairs(visibleSourceData.decorIds or {}) do
             local name = addon:ResolveDecorName(decorId, addon:GetRecord(decorId))
-            if name and addon:NormalizeSearchText(name):find(searchText, 1, true) then
+            if MatchesSearch(name, searchText) then
                 matchingDecorIds[#matchingDecorIds + 1] = decorId
             end
         end

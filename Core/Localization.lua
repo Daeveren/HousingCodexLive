@@ -57,6 +57,7 @@ local CURRENCY_NAME_TO_ID = {
     ["Ancient Mana"] = 1155,
     ["Angler Pearls"] = 3373,
     ["Apexis Crystal"] = 823,
+    ["Bound Silver"] = 3361,
     ["Brimming Arcana"] = 3379,
     ["Bronze"] = 2778,
     ["Community Coupons"] = 3363,
@@ -267,7 +268,8 @@ function addon:GetLocalizedCurrencyName(englishName)
         end
     end
 
-    -- No localization available -- return English name without caching
+    -- The mode currency may be unavailable on a regular Retail character.
+    if englishName == "Bound Silver" then return self.L["CURRENCY_BOUND_SILVER"] end
     return englishName
 end
 
@@ -349,6 +351,7 @@ local ZONE_TO_MAP_ID = {
     ["Azshara"] = 76,
     ["Azj-Kahet"] = 2255,
     ["Blasted Lands"] = 17,
+    ["Deadwind Pass"] = 42,     -- The Dark Riders, Wowhead decor 25402 starter
     ["Drustvar"] = 896,
     ["Dustwallow Marsh"] = 70,
     ["Elwynn Forest"] = 37,
@@ -369,6 +372,7 @@ local ZONE_TO_MAP_ID = {
     ["Stormheim"] = 634,
     ["The Azure Span"] = 2024,
     ["The Coiled Isle"] = 2512,
+    ["Vault of Memory"] = 2367, -- Worldcore Revealed, Wowhead decor 26200 starter
     ["Vol'dun"] = 864,
     ["Westfall"] = 52,
     ["Zuldazar"] = 862,
@@ -379,6 +383,7 @@ local ZONE_TO_MAP_ID = {
 local ZONE_AREA_ID = {
     ["The Great Sea"] = 9800,
     ["Manaforge Omega"] = 16178,
+    ["Uldaman"] = 16911, -- Synthesis Scrap scenario, not the dungeon
 }
 
 -- Resolve a zone name to a uiMapID from either vendor data or the static table

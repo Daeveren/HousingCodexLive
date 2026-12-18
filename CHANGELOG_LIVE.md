@@ -2,6 +2,23 @@
 
 All notable changes to Housing Codex.
 
+**3.9.0** (2026-12-18)
+
+**Added**
+- NEW feature! Search across all expansions and categories within each source tab
+- Click an expansion or category to jump to its first matching result
+
+**Changed**
+- Added 26 Talebound decorations and their Bound Silver prices
+- Added Bound Silver to the Decor tab currency filter
+- Added reputation requirements for 10 decorations
+- Updated dungeon drops, quest rewards and Lorewalking decor sources
+- Updated decor vendor prices and map waypoints
+- Renown tooltips now show only vendors selling the selected item
+
+**Fixed**
+- Fixed quest rewards appearing on unrelated dungeon maps
+
 **3.8.5** (2026-12-16)
 
 **Changed**

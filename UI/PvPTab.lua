@@ -125,7 +125,7 @@ function PvPTab:SetupSourceRow(frame, elementData)
     end
 
     frame.sourceTooltipHint = tooltipHint
-    frame.sourceName:SetText(displayName)
+    frame.sourceName:SetText(self:GroupSourceLabel(elementData.sourceCategory, displayName))
     frame.sourceName:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
     addon:SetFontSize(frame.sourceName, 14, "")
 

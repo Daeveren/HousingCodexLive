@@ -33,8 +33,7 @@ local function MarkDropShopSources(target)
     for category, sources in pairs(dropData) do
         local isShopCategory = strlower(tostring(category or "")) == "shop"
         for _, sourceData in ipairs(sources or {}) do
-            -- Drop-side shop membership is curated by source category. The drop
-            -- generator does not emit vendor cost metadata on grouped sources.
+            -- Only curated Shop membership counts. Talebound uses earned currency.
             if isShopCategory then
                 MarkDecorSet(target, sourceData.decorIds)
             end

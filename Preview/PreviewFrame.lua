@@ -292,7 +292,7 @@ local function AddDropDetails(sourceText, recordID)
 end
 
 function addon:FormatNativeSourceText(record)
-    local sourceText = record and record.sourceText
+    local sourceText = record and self:WithDropPrice(record.recordID, record.sourceText)
     if not sourceText or sourceText == "" then return sourceText end
 
     sourceText = AddDropDetails(sourceText, record.recordID)
@@ -467,6 +467,8 @@ function Preview:GetSelectionContextKey(recordID)
             .. tostring(vendorDetails.contextKind or "unknown")
             .. ":"
             .. tostring(vendorDetails.npcId)
+            .. ":"
+            .. (vendorDetails.zoneName or "")
             .. ":"
             .. tostring(recordID)
     end
@@ -995,8 +997,8 @@ function Preview:UpdateDetails(record)
     if selectedVendorSource then
         self.detailsSource:SetText(selectedVendorSource)
     else
-        if record.sourceText and record.sourceText ~= "" then
-            local sourceText, pendingItemID = addon:FormatNativeSourceText(record)
+        local sourceText, pendingItemID = addon:FormatNativeSourceText(record)
+        if sourceText and sourceText ~= "" then
             pendingNativeSourceItemID = pendingItemID
             if isPromo then
                 self.detailsSource:SetText(sourceText .. " — " .. addon.L["SOURCE_PROMOTIONAL"])
@@ -1278,7 +1280,7 @@ function Preview:ShowDecor(recordID)
         self:UpdateActionButtons(nil)
         self.detailsName:SetText(addon:ResolveDecorName(recordID, nil))
         self.detailsName:SetTextColor(1, 1, 1)
-        local sourceText = addon:GetDropSourceText(recordID)
+        local sourceText = addon:WithDropPrice(recordID, addon:GetDropSourceText(recordID))
         if sourceText and sourceText ~= "" then
             self.detailsSource:SetText(sourceText)
             self.sourceContainer:SetHeight(self.detailsSource:GetStringHeight() or 20)

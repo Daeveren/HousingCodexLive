@@ -567,8 +567,9 @@ function WishlistFrame:BindTile(tile, recordID)
 
         GameTooltip:SetOwner(t, "ANCHOR_RIGHT")
         GameTooltip:SetText(rec.name or addon.L["UNKNOWN"], 1, 1, 1)
-        if rec.sourceText and rec.sourceText ~= "" then
-            GameTooltip:AddLine(rec.sourceText, 0.8, 0.8, 0.8, true)
+        local sourceText = addon:WithDropPrice(rec.recordID, rec.sourceText)
+        if sourceText and sourceText ~= "" then
+            GameTooltip:AddLine(sourceText, 0.8, 0.8, 0.8, true)
         end
         if rec.totalOwned and rec.totalOwned > 0 then
             GameTooltip:AddLine(string.format(addon.L["DETAILS_OWNED"], rec.totalOwned), unpack(COLOR_COLLECTED))
@@ -1132,8 +1133,8 @@ function WishlistFrame:ShowPreview(recordID)
 
     -- Source
     self.pendingNativeSourceItemID = nil
-    if record.sourceText and record.sourceText ~= "" then
-        local sourceText, pendingItemID = addon:FormatNativeSourceText(record)
+    local sourceText, pendingItemID = addon:FormatNativeSourceText(record)
+    if sourceText and sourceText ~= "" then
         self.detailsSource:SetText(sourceText)
         self.pendingNativeSourceItemID = pendingItemID
         if pendingItemID then

@@ -111,8 +111,9 @@ local function TileOnEnter(self)
 
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(rec.name or addon.L["UNKNOWN"], 1, 1, 1)
-    if rec.sourceText and rec.sourceText ~= "" then
-        GameTooltip:AddLine(rec.sourceText, 0.8, 0.8, 0.8, true)
+    local sourceText = addon:WithDropPrice(rec.recordID, rec.sourceText)
+    if sourceText and sourceText ~= "" then
+        GameTooltip:AddLine(sourceText, 0.8, 0.8, 0.8, true)
     end
     if addon:IsPromoDecor(self.recordID) then
         GameTooltip:AddLine(addon.L["TOOLTIP_PROMO_DECOR"], 1.0, 0.6, 0.2)
@@ -674,6 +675,12 @@ local function AppendUnseen(merged, seen, source, iteratorFactory, includeCandid
     end
 end
 
+-- Promotional and Talebound records are already resolved when the catalog loads.
+local function PassesCachedRecordFilters(recordID)
+    local record = addon:GetRecord(recordID)
+    return record and addon.Filters:PassesSearcherFilters(record)
+end
+
 local function MergeAugmentedCandidates(candidates, sourceIDs, includeCandidate)
     local seen, merged = CopyAugmentedCandidates(candidates)
     AppendUnseen(merged, seen, sourceIDs, pairs, includeCandidate)
@@ -708,10 +715,17 @@ function Grid:SetData(recordIDs)
     local searchText = addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
     if addon.Filters.showPromoOnly and addon.PromotionalDecorIds and searchText == ""
        and addon.Filters:AreAdvancedFiltersAtDefault() then
-        candidates = MergeAugmentedCandidates(candidates, addon.PromotionalDecorIds, function(promoId)
-            local record = addon:GetRecord(promoId)
-            return record and addon.Filters:PassesSearcherFilters(record)
-        end)
+        candidates = MergeAugmentedCandidates(candidates, addon.PromotionalDecorIds, PassesCachedRecordFilters)
+    end
+
+    local talebound = addon.DropSourceData and addon.DropSourceData.talebound
+    if searchText == "" and talebound then
+        for _, source in ipairs(talebound) do
+            if addon.Filters:IsCurrencyFilterSelected(source.currencyName)
+               and addon.Filters:AreAdvancedFiltersAtDefault() then
+                candidates = MergeAugmentedCandidateList(candidates, source.decorIds, PassesCachedRecordFilters)
+            end
+        end
     end
 
     if addon.Filters:HasActiveAddedPatchFilter() and searchText == ""

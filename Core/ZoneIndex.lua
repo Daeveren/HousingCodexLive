@@ -109,6 +109,7 @@ addon.ZONE_TO_EXPANSION = {
     ["Azsuna"] = "EXPANSION_LEGION",
     ["Broken Isles"] = "EXPANSION_LEGION",
     ["Broken Shore"] = "EXPANSION_LEGION",
+    ["Deadwind Pass"] = "EXPANSION_LEGION", -- The Dark Riders
     ["Dreadscar Rift"] = "EXPANSION_LEGION",
     ["Eredath"] = "EXPANSION_LEGION",
     ["Hall of the Guardian"] = "EXPANSION_LEGION",
@@ -206,7 +207,9 @@ addon.ZONE_TO_EXPANSION = {
     ["The Bazaar, Silvermoon City"] = "EXPANSION_MIDNIGHT",
     ["The Coiled Isle"] = "EXPANSION_MIDNIGHT",
     ["The Den"] = "EXPANSION_MIDNIGHT",
+    ["Uldaman"] = "EXPANSION_MIDNIGHT", -- Synthesis Scrap scenario
     ["Val"] = "EXPANSION_MIDNIGHT",
+    ["Vault of Memory"] = "EXPANSION_MIDNIGHT",
     ["Vaults of Atal'Utek"] = "EXPANSION_MIDNIGHT",
     ["Voidstorm"] = "EXPANSION_MIDNIGHT",
     ["Zul'Aman"] = "EXPANSION_MIDNIGHT",
@@ -450,7 +453,11 @@ function addon:GetZoneDecorItems(mapID)
         local zoneQuests = questsByMapID[targetMapID]
         if not zoneQuests then
             local zoneName = GetScraperZoneName(targetMapID)
-            zoneQuests = zoneName and questsByZoneName[zoneName]
+            -- The solo Uldaman scenario shares its name with the dungeon.
+            -- Only an exact map ID can place its quest on the overlay.
+            if zoneName and zoneName ~= "Uldaman" then
+                zoneQuests = questsByZoneName[zoneName]
+            end
         end
         if zoneQuests then
             for _, questKey in ipairs(zoneQuests) do

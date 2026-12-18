@@ -132,7 +132,7 @@ local function SetupAchievementRow(self, frame, elementData)
     if elementData.totalRewards and elementData.totalRewards > 1 then
         achievementName = achievementName .. " (" .. elementData.rewardIndex .. ")"
     end
-    frame.label:SetText(achievementName)
+    frame.label:SetText(self:SearchResultLabel(elementData.searchCategoryName, achievementName))
     addon:SetFontSize(frame.label, 14, "")
 
     -- Wishlist star
@@ -262,7 +262,9 @@ AchievementRowOnLeave = function(frame)
     ApplyAchievementRowState(frame, AchievementsTab.selectedAchievementID == frame.achievementID and
         (not frame.recordID or AchievementsTab.selectedRecordID == frame.recordID))
 
-    PreviewAchievement(AchievementsTab.selectedRecordID, AchievementsTab.selectedAchievementID)
+    if not AchievementsTab.selectionPreviewSuppressed then
+        PreviewAchievement(AchievementsTab.selectedRecordID, AchievementsTab.selectedAchievementID)
+    end
 end
 
 -- Helper to get achievements db state
@@ -489,20 +491,27 @@ function AchievementsTab:SetupCategoryButton(frame, elementData)
 
 end
 
-function AchievementsTab:SelectCategory(categoryId)
+local function CommitCategory(self, categoryId)
     local prevSelected = self.selectedCategory
     self.selectedCategory = categoryId
 
-    -- Save to DB
     local db = GetAchievementsDB()
     if db then db.selectedCategory = categoryId end
-
-    -- Update category panel visuals
     self:UpdateHierarchySelection(self.categoryScrollBox, "categoryId", prevSelected, categoryId,
         function() return self.selectedCategory end)
+end
 
-    -- Clear selection and preview when switching categories (before build so auto-select targets new category)
-    if prevSelected ~= categoryId then
+function AchievementsTab:SelectCategory(categoryId)
+    if self.searchGroups then
+        local achievement = self:JumpToSearchGroup(self.achievementScrollBox, categoryId)
+        if achievement then self:SelectAchievement(achievement) end
+        return
+    end
+
+    local changed = self.selectedCategory ~= categoryId
+    CommitCategory(self, categoryId)
+    if changed then
+        local db = GetAchievementsDB()
         self.selectedAchievementID = nil
         self.selectedRecordID = nil
         if db then
@@ -567,29 +576,29 @@ function AchievementsTab:SetupAchievementButton(frame, elementData)
     SetupAchievementRow(self, frame, elementData)
 end
 
--- Check if achievement matches search text
-local function AchievementMatchesSearch(achievementID, searchText, categoryId)
-    if searchText == "" then return true end
+-- Title and category matches keep every visible reward. A decor-name hit
+-- should preview the matching reward, even when it isn't the first one.
+local function FilterAchievementRecordsForSearch(achievementID, visibleRecords, searchText, categoryId)
+    if searchText == "" then return visibleRecords end
 
     -- Check achievement name
     local name = addon:GetAchievementName(achievementID) or ""
-    if addon:NormalizeSearchText(name):find(searchText, 1, true) then return true end
+    if addon:NormalizeSearchText(name):find(searchText, 1, true) then return visibleRecords end
 
     -- Check category name (get localized name from ID)
     local categoryName = addon:GetCategoryName(categoryId) or ""
-    if addon:NormalizeSearchText(categoryName):find(searchText, 1, true) then return true end
+    if addon:NormalizeSearchText(categoryName):find(searchText, 1, true) then return visibleRecords end
 
     -- Check decor reward names
-    local records = addon:GetRecordsForAchievement(achievementID)
-    for _, recordID in ipairs(records or {}) do
+    local matchingRecords = {}
+    for _, recordID in ipairs(visibleRecords) do
         local record = addon:GetRecord(recordID)
-        if addon:ShouldDisplayDecor(recordID, record)
-            and record and record.name and addon:NormalizeSearchText(record.name):find(searchText, 1, true) then
-            return true
+        if record and record.name and addon:NormalizeSearchText(record.name):find(searchText, 1, true) then
+            matchingRecords[#matchingRecords + 1] = recordID
         end
     end
 
-    return false
+    return #matchingRecords > 0 and matchingRecords or nil
 end
 
 -- Check if achievement passes completion filter (based on achievement earned status)
@@ -612,10 +621,8 @@ end
 -- Returns the visible records when the achievement passes every filter, else nil
 local function ComputeVisibleRecords(achievementID, filter, searchText, categoryId)
     local visibleRecords = GetVisibleAchievementRecords(achievementID)
-    if #visibleRecords > 0
-        and AchievementPassesCompletionFilter(achievementID, filter)
-        and AchievementMatchesSearch(achievementID, searchText, categoryId) then
-        return visibleRecords
+    if #visibleRecords > 0 and AchievementPassesCompletionFilter(achievementID, filter) then
+        return FilterAchievementRecordsForSearch(achievementID, visibleRecords, searchText, categoryId)
     end
     return nil
 end
@@ -665,10 +672,13 @@ function AchievementsTab:BuildCategoryDisplay(visCache, filter, searchText)
     end
 
     -- Reuse DataProvider: Flush and insert new elements
+    self:SetSearchGroups(searchText, elements, "categoryId")
     self.categoryDataProvider:Flush()
     if #elements > 0 then
         self.categoryDataProvider:InsertTable(elements)
     end
+
+    if self.searchGroups then return false end
 
     -- Build lookup for visible categories
     local visibleCategories = {}
@@ -701,30 +711,24 @@ function AchievementsTab:BuildAchievementDisplay(visCache, filter, searchText)
     if not self.achievementScrollBox or not self.achievementDataProvider then return end
 
     local elements = {}
-    local categoryId = self.selectedCategory
+    filter = filter or self:GetCompletionFilter()
+    searchText = searchText or self:GetActiveSearchText()
 
-    if categoryId then
-        filter = filter or self:GetCompletionFilter()
-        searchText = searchText or self:GetActiveSearchText()
-
+    for _, categoryId in ipairs(self.searchGroups or { self.selectedCategory }) do
+        local searchCategoryName = self.searchGroups and (addon:GetCategoryName(categoryId) or tostring(categoryId))
         for _, achievementID in ipairs(addon:GetAchievementsForCategory(categoryId)) do
             local recordIDs = self:GetVisibleAchievementRecordIDs(achievementID, filter, searchText, categoryId, visCache)
             if recordIDs then
                 -- Multi-reward achievements: show one entry per reward
                 local numRewards = #recordIDs
-                if numRewards > 1 then
-                    for i, recordID in ipairs(recordIDs) do
-                        table.insert(elements, {
-                            achievementID = achievementID,
-                            recordID = recordID,
-                            rewardIndex = i,
-                            totalRewards = numRewards
-                        })
-                    end
-                else
+                for i, recordID in ipairs(recordIDs) do
                     table.insert(elements, {
                         achievementID = achievementID,
-                        recordID = recordIDs[1]
+                        recordID = recordID,
+                        rewardIndex = i,
+                        totalRewards = numRewards,
+                        searchGroupKey = self.searchGroups and categoryId,
+                        searchCategoryName = searchCategoryName,
                     })
                 end
             end
@@ -747,6 +751,9 @@ function AchievementsTab:BuildAchievementDisplay(visCache, filter, searchText)
 end
 
 function AchievementsTab:SelectAchievement(elementData)
+    if elementData.searchGroupKey then
+        CommitCategory(self, elementData.searchGroupKey)
+    end
     local achievementID = elementData.achievementID
     local recordID = elementData.recordID
 
@@ -806,7 +813,7 @@ function AchievementsTab:UpdateEmptyStates()
     local hasAchievements = addon:GetAchievementCount() > 0
     local categoryResults = self.categoryDataProvider and self.categoryDataProvider:GetSize() or 0
     local hasVisibleCategories = categoryResults > 0
-    local hasCategory = self.selectedCategory ~= nil
+    local hasCategory = self.searchGroups ~= nil or self.selectedCategory ~= nil
     local achievementDataProvider = self.achievementScrollBox and self.achievementScrollBox:GetDataProvider()
     local achievementResults = achievementDataProvider and achievementDataProvider:GetSize() or 0
     local showAchievementList = hasAchievements and hasVisibleCategories and hasCategory and achievementResults > 0

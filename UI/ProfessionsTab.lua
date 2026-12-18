@@ -180,14 +180,19 @@ local function CraftRowOnMouseDown(frame, button)
         return
     end
 
-    ProfessionsTab:HandleCraftSelection(frame, decorId)
+    ProfessionsTab:SelectCraft(frame.craftData.professionName, decorId, true)
+end
+
+local function IsCraftSelected(craft)
+    return ProfessionsTab.selectedProfession == craft.professionName
+        and ProfessionsTab.selectedDecorId == craft.decorId
 end
 
 local function CraftRowOnEnter(frame)
     local decorId = frame.decorId
     if not decorId then return end
 
-    if ProfessionsTab.selectedDecorId ~= decorId then
+    if not IsCraftSelected(frame.craftData) then
         frame.name:SetTextColor(1, 1, 1, 1)
     end
 
@@ -206,12 +211,13 @@ local function CraftRowOnEnter(frame)
 end
 
 local function CraftRowOnLeave(frame)
-    local decorId = frame.decorId
-    if ProfessionsTab.selectedDecorId ~= decorId then
+    if not IsCraftSelected(frame.craftData) then
         frame.name:SetTextColor(frame.textBrightness, frame.textBrightness, frame.textBrightness, 1)
     end
     GameTooltip:Hide()
-    addon:FireEvent("RECORD_SELECTED", ProfessionsTab.selectedDecorId)
+    if not ProfessionsTab.selectionPreviewSuppressed then
+        addon:FireEvent("RECORD_SELECTED", ProfessionsTab.selectedDecorId)
+    end
 end
 
 local function GetProfessionsDB()
@@ -390,13 +396,8 @@ function ProfessionsTab:SetupProfessionButton(frame, elementData)
 
 end
 
-function ProfessionsTab:SelectProfession(professionName)
+function ProfessionsTab:CommitProfession(professionName)
     local prevSelected = self.selectedProfession
-    if prevSelected ~= professionName then
-        self.selectedDecorId = nil
-        addon:FireEvent("RECORD_SELECTED", nil)
-    end
-
     self.selectedProfession = professionName
 
     local db = GetProfessionsDB()
@@ -404,7 +405,19 @@ function ProfessionsTab:SelectProfession(professionName)
 
     self:UpdateHierarchySelection(self.professionScrollBox, "professionName", prevSelected, professionName,
         function() return self.selectedProfession end)
+end
 
+function ProfessionsTab:SelectProfession(professionName)
+    if self.searchGroups then
+        local first = self:JumpToSearchGroup(self.craftScrollBox, professionName)
+        if first then self:SelectCraft(professionName, first.decorId) end
+        return
+    end
+    if self.selectedProfession ~= professionName then
+        self.selectedDecorId = nil
+        addon:FireEvent("RECORD_SELECTED", nil)
+    end
+    self:CommitProfession(professionName)
     self:BuildCraftDisplay()
 end
 
@@ -473,28 +486,20 @@ function ProfessionsTab:UpdateCraftRowSelectionVisual(frame, isSelected, textBri
     end
 end
 
-function ProfessionsTab:HandleCraftSelection(frame, decorId)
-    if self.selectedDecorId == decorId then
-        self.selectedDecorId = nil
-        self:UpdateCraftRowSelectionVisual(frame, false, frame.textBrightness or ROW_TEXT_BRIGHTNESS_UNCOLLECTED)
-        addon:FireEvent("RECORD_SELECTED", nil)
-        return
+function ProfessionsTab:SelectCraft(professionName, decorId, toggle)
+    if toggle and self.selectedProfession == professionName and self.selectedDecorId == decorId then
+        decorId = nil
     end
-
-    if self.selectedDecorId and self.craftScrollBox then
-        self.craftScrollBox:ForEachFrame(function(f)
-            if f.decorId == self.selectedDecorId then
-                self:UpdateCraftRowSelectionVisual(f, false, f.textBrightness or ROW_TEXT_BRIGHTNESS_UNCOLLECTED)
-            end
-        end)
-    end
-
+    self:CommitProfession(professionName)
     self.selectedDecorId = decorId
-    self:UpdateCraftRowSelectionVisual(frame, true, frame.textBrightness or ROW_TEXT_BRIGHTNESS_UNCOLLECTED)
+    self.craftScrollBox:ForEachFrame(function(frame)
+        self:UpdateCraftRowSelectionVisual(frame, IsCraftSelected(frame.craftData), frame.textBrightness)
+    end)
     addon:FireEvent("RECORD_SELECTED", decorId)
 end
 
-function ProfessionsTab:SetupCraftRow(frame, craft)
+function ProfessionsTab:SetupCraftRow(frame, elementData)
+    local craft = elementData.craft or elementData
     if not frame.bg then
         local bg = frame:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
@@ -566,14 +571,27 @@ function ProfessionsTab:SetupCraftRow(frame, craft)
 
     local textBrightness = isCollected and ROW_TEXT_BRIGHTNESS_COLLECTED or ROW_TEXT_BRIGHTNESS_UNCOLLECTED
     frame.textBrightness = textBrightness
-    frame.name:SetText(addon:ResolveDecorName(craft.decorId, record))
+    local name = addon:ResolveDecorName(craft.decorId, record)
+    local skillText = BuildSkillText(craft)
+    if elementData.searchGroupKey then
+        -- Most localized skill lines already name the profession (e.g. Dragon Isles Alchemy).
+        local profession = addon:GetLocalizedProfessionName(elementData.searchGroupKey)
+        if profession and not addon:NormalizeSearchText(skillText):find(addon:NormalizeSearchText(profession), 1, true) then
+            name = self:SearchResultLabel(profession, name)
+        end
+    end
+    frame.name:SetText(name)
     addon:SetFontSize(frame.name, 13, "")
 
-    frame.skillText:SetText(BuildSkillText(craft))
-    frame.skillText:SetTextColor(0.58, 0.58, 0.58, 1)
+    frame.skillText:SetText(skillText)
+    if elementData.searchGroupKey then
+        frame.skillText:SetTextColor(unpack(COLORS.SOURCE_NAME_GOLD))
+    else
+        frame.skillText:SetTextColor(0.58, 0.58, 0.58, 1)
+    end
     addon:SetFontSize(frame.skillText, 11, "")
 
-    self:UpdateCraftRowSelectionVisual(frame, self.selectedDecorId == craft.decorId, textBrightness)
+    self:UpdateCraftRowSelectionVisual(frame, IsCraftSelected(craft), textBrightness)
 
 end
 
@@ -584,13 +602,6 @@ end
 local function FindProfessionInList(elements, professionName)
     for _, elem in ipairs(elements) do
         if elem.professionName == professionName then return true end
-    end
-    return false
-end
-
-local function FindCraftInList(elements, decorId)
-    for _, elem in ipairs(elements) do
-        if elem.decorId == decorId then return true end
     end
     return false
 end
@@ -616,28 +627,15 @@ function ProfessionsTab:BuildProfessionDisplay(visCache)
         end
     end
 
+    self:SetSearchGroups(searchText, professionElements, "professionName")
     self.professionDataProvider:Flush()
     if #professionElements > 0 then
         self.professionDataProvider:InsertTable(professionElements)
     end
 
-    -- Keep selection when still visible; otherwise auto-select first visible profession.
-    local firstProfession = professionElements[1] and professionElements[1].professionName
-    if not self.selectedProfession and firstProfession then
-        self:SelectProfession(firstProfession)
-        return true
-    end
-
-    if self.selectedProfession and not FindProfessionInList(professionElements, self.selectedProfession) then
-        if firstProfession then
-            self:SelectProfession(firstProfession)
-            return true
-        end
-
-        self.selectedProfession = nil
-        self.selectedDecorId = nil
-        addon:FireEvent("RECORD_SELECTED", nil)
-        self:BuildCraftDisplay()
+    if self.searchGroups or #professionElements == 0 then return false end
+    if not FindProfessionInList(professionElements, self.selectedProfession) then
+        self:SelectProfession(professionElements[1].professionName)
         return true
     end
 
@@ -648,15 +646,15 @@ function ProfessionsTab:BuildCraftDisplay(visCache)
     if not self.craftScrollBox or not self.craftDataProvider then return end
 
     local craftElements = {}
-    local professionName = self.selectedProfession
+    local filter = self:GetCompletionFilter()
+    local searchText = self:GetActiveSearchText()
 
-    if professionName then
-        local filter = self:GetCompletionFilter()
-        local searchText = self:GetActiveSearchText()
-
+    for _, professionName in ipairs(self.searchGroups or { self.selectedProfession }) do
         for _, craft in ipairs(addon:GetCraftsForProfession(professionName)) do
             if IsCraftVisible(craft, professionName, filter, searchText, visCache) then
-                table.insert(craftElements, craft)
+                craftElements[#craftElements + 1] = self.searchGroups and {
+                    searchGroupKey = professionName, decorId = craft.decorId, craft = craft,
+                } or craft
             end
         end
     end
@@ -666,11 +664,7 @@ function ProfessionsTab:BuildCraftDisplay(visCache)
         self.craftDataProvider:InsertTable(craftElements)
     end
 
-    if self.selectedDecorId and not FindCraftInList(craftElements, self.selectedDecorId) then
-        self.selectedDecorId = nil
-        addon:FireEvent("RECORD_SELECTED", nil)
-    end
-
+    self:RestoreSuppressedPreview(#craftElements > 0, self.selectedDecorId)
     self:UpdateEmptyStates()
 end
 
@@ -704,11 +698,14 @@ function ProfessionsTab:UpdateEmptyStates()
     local professionResults = self.professionDataProvider and self.professionDataProvider:GetSize() or 0
     local craftResults = self.craftDataProvider and self.craftDataProvider:GetSize() or 0
     local hasVisibleProfessions = professionResults > 0
-    local hasSelection = self.selectedProfession ~= nil
+    local hasSelection = self.selectedProfession ~= nil or self.searchGroups ~= nil
     local showCraftList = hasSources and hasVisibleProfessions and hasSelection and craftResults > 0
     local showNoResults = hasSources and ((not hasVisibleProfessions) or (hasSelection and craftResults == 0))
     local showNoProfession = hasSources and hasVisibleProfessions and not hasSelection and not showNoResults
 
+    if not showCraftList then
+        self:SuppressPreviewWhileEmpty(self.selectedDecorId ~= nil)
+    end
     if self.emptyState then self.emptyState:SetShown(not hasSources) end
     if self.noProfessionState then self.noProfessionState:SetShown(showNoProfession) end
     if self.noResultsState then self.noResultsState:SetShown(showNoResults) end

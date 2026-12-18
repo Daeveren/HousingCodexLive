@@ -318,7 +318,7 @@ function Filters:EnsureCurrencyLookup()
     end
 
     local byDecorID = {}
-    local seenCurrencies = {}
+    local currencyKeySet = {}
     local currencyKeys = {}
 
     for _, expansionData in pairs(addon.vendorHierarchy or {}) do
@@ -326,27 +326,24 @@ function Filters:EnsureCurrencyLookup()
             for _, vendorData in ipairs(vendors) do
                 for _, decorId in ipairs(vendorData.decorIds or {}) do
                     byDecorID[decorId] = byDecorID[decorId] or {}
-                    local decorKeys = byDecorID[decorId]
-                    addon:AddVendorDecorCurrencyKeys(vendorData, decorId, decorKeys)
-                    for currencyKey in pairs(decorKeys) do
-                        if not seenCurrencies[currencyKey] then
-                            seenCurrencies[currencyKey] = true
-                            table.insert(currencyKeys, currencyKey)
-                        end
-                    end
+                    addon:AddVendorDecorCurrencyKeys(vendorData, decorId, byDecorID[decorId])
                 end
             end
         end
     end
 
+    for decorId, source in pairs(addon.dropPriceSources or {}) do
+        byDecorID[decorId] = byDecorID[decorId] or {}
+        byDecorID[decorId][source.currencyName] = true
+    end
+    for _, keys in pairs(byDecorID) do
+        for key in pairs(keys) do currencyKeySet[key] = true end
+    end
+    for key in pairs(currencyKeySet) do currencyKeys[#currencyKeys + 1] = key end
     table.sort(currencyKeys, function(a, b)
         return strlower(a) < strlower(b)
     end)
 
-    local currencyKeySet = {}
-    for _, currencyKey in ipairs(currencyKeys) do
-        currencyKeySet[currencyKey] = true
-    end
     -- Ask for item-token names now so labels are cached before the menu first opens
     addon:RequestItemCostKeyNames(currencyKeySet)
 

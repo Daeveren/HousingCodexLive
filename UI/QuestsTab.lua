@@ -21,6 +21,13 @@ local QuestZoneHeaderOnClick, QuestZoneHeaderOnEnter, QuestZoneHeaderOnLeave
 local QuestRowOnMouseDown, QuestRowOnEnter, QuestRowOnLeave
 local QuestsTab
 
+-- A multi-zone quest can appear under more than one expansion in a search.
+local function IsSelectedQuestRow(frame)
+    return QuestsTab.selectedQuestID == frame.questID
+        and (not frame.recordID or QuestsTab.selectedRecordID == frame.recordID)
+        and (not frame.expansionKey or QuestsTab.selectedExpansionKey == frame.expansionKey)
+end
+
 -- Helper to apply quest row visual state
 local function ApplyQuestRowState(frame, isSelected)
     addon:ResetBackgroundTexture(frame.bg)
@@ -135,7 +142,8 @@ local function SetupZoneHeader(self, frame, elementData)
     frame.zoneName = elementData.zoneName
     frame.isZone = true
 
-    local isExpanded = self:IsZoneExpanded(elementData.expansionKey, elementData.zoneName)
+    local searching = elementData.searchGroupKey ~= nil
+    local isExpanded = searching or self:IsZoneExpanded(elementData.expansionKey, elementData.zoneName)
 
     -- Reset background texture state (clears gradient from recycled quest rows)
     addon:ResetBackgroundTexture(frame.bg)
@@ -147,10 +155,14 @@ local function SetupZoneHeader(self, frame, elementData)
     frame.indicator:SetText(isExpanded and "-" or "+")
     frame.indicator:SetTextColor(1, 1, 1, 1)
     frame.indicator:SetPoint("LEFT", 8, 0)
-    frame.indicator:Show()
+    frame.indicator:SetShown(not searching)
 
     -- Zone name (pure white) - localize via C_Map when possible
-    frame.label:SetText(addon:GetLocalizedZoneName(elementData.zoneName))
+    local label = addon:GetLocalizedZoneName(elementData.zoneName)
+    if searching then
+        label = self:SearchResultLabel(addon.L[elementData.expansionKey] or elementData.expansionKey, label)
+    end
+    frame.label:SetText(label)
     frame.label:SetTextColor(1, 1, 1, 1)
     addon:SetFontSize(frame.label, 14, "")
     frame.label:SetPoint("LEFT", 28, 0)
@@ -161,23 +173,25 @@ local function SetupZoneHeader(self, frame, elementData)
     frame.progress:SetText(string.format("%d/%d (%d%%)", owned, total, percent))
     frame.progress:SetTextColor(unpack(addon.TabBaseMixin:GetProgressColor(percent, true)))
 
-    frame:SetScript("OnClick", QuestZoneHeaderOnClick)
-    frame:SetScript("OnEnter", QuestZoneHeaderOnEnter)
-    frame:SetScript("OnLeave", QuestZoneHeaderOnLeave)
+    -- Matching zones stay open without changing their saved collapse state.
+    if not searching then
+        frame:SetScript("OnClick", QuestZoneHeaderOnClick)
+        frame:SetScript("OnEnter", QuestZoneHeaderOnEnter)
+        frame:SetScript("OnLeave", QuestZoneHeaderOnLeave)
+    end
 end
 
 local function SetupQuestRow(self, frame, elementData)
     frame:SetHeight(ROW_HEIGHT)
     frame.questID = elementData.questID
     frame.recordID = elementData.recordID
+    frame.expansionKey = elementData.searchGroupKey
 
     -- Check if this specific reward is collected (quests without recordID default to incomplete)
     local record = elementData.recordID and addon:GetRecord(elementData.recordID)
     local isComplete = record and record.isCollected or false
     frame.isComplete = isComplete  -- Store for ApplyQuestRowState to use
-    local isSelected = self.selectedQuestID == elementData.questID and
-        (not elementData.recordID or self.selectedRecordID == elementData.recordID)
-    ApplyQuestRowState(frame, isSelected)
+    ApplyQuestRowState(frame, IsSelectedQuestRow(frame))
 
     -- Completion indicator: checkmark for complete, orange pip for incomplete
     frame.indicator:Hide()  -- indicator only used for zone +/-
@@ -316,7 +330,7 @@ QuestRowOnMouseDown = function(frame, button)
 end
 
 QuestRowOnEnter = function(frame)
-    if QuestsTab.selectedQuestID ~= frame.questID or QuestsTab.selectedRecordID ~= frame.recordID then
+    if not IsSelectedQuestRow(frame) then
         frame.bg:SetColorTexture(unpack(COLORS.ROW_BG_SOLID))
     end
 
@@ -339,9 +353,9 @@ QuestRowOnLeave = function(frame)
     end
     GameTooltip:Hide()
 
-    ApplyQuestRowState(frame, QuestsTab.selectedQuestID == frame.questID and
-        (not frame.recordID or QuestsTab.selectedRecordID == frame.recordID))
+    ApplyQuestRowState(frame, IsSelectedQuestRow(frame))
 
+    if QuestsTab.selectionPreviewSuppressed then return end
     local previewID = GetPreviewRecordID(QuestsTab.selectedQuestID, QuestsTab.selectedRecordID)
     if previewID then
         addon:FireEvent("RECORD_SELECTED", previewID)
@@ -359,9 +373,14 @@ end
 -- selection populates the preview on first hover/click, same as any other tab show.
 -- Called on show, once the index exists, and before visibility-triggered refreshes,
 -- because the tab can be restored before catalog data loads or while every reward is
--- hidden. Idempotent: returns immediately once a reward is set.
+-- hidden. For a shared reward, adapt only the displayed quest key to this
+-- character. Keep the saved selection intact across faction changes.
 local function NormalizeSavedQuestSelection(self)
-    if not self.selectedQuestID or self.selectedRecordID then return end
+    if not self.selectedQuestID then return end
+    if self.selectedRecordID then
+        self.selectedQuestID = addon:GetFactionQuestKey(self.selectedRecordID) or self.selectedQuestID
+        return
+    end
     local visibleRecords = addon:FilterVisibleDecorIds(addon:GetRecordsForQuest(self.selectedQuestID))
     self.selectedRecordID = visibleRecords[1]
     if not self.selectedRecordID then return end
@@ -593,30 +612,33 @@ function QuestsTab:SetupExpansionButton(frame, elementData)
 
 end
 
-function QuestsTab:SelectExpansion(expansionKey, visibilityCache)
+local function CommitExpansion(self, expansionKey)
     local prevSelected = self.selectedExpansionKey
     self.selectedExpansionKey = expansionKey
 
-    -- Save to DB
     local db = GetQuestsDB()
     if db then db.selectedExpansionKey = expansionKey end
+    self:UpdateHierarchySelection(self.expansionScrollBox, "expansionKey", prevSelected, expansionKey,
+        function() return self.selectedExpansionKey end)
+end
 
-    -- Reset all zones in this expansion to expanded (only when switching to a different expansion)
-    if prevSelected ~= expansionKey then
+function QuestsTab:SelectExpansion(expansionKey, visibilityCache)
+    if self.searchGroups then
+        local quest = self:JumpToSearchGroup(self.zoneQuestScrollBox, expansionKey)
+        if quest then self:SelectQuest(quest) end
+        return
+    end
+
+    local changed = self.selectedExpansionKey ~= expansionKey
+    CommitExpansion(self, expansionKey)
+    if changed then
+        local db = GetQuestsDB()
         if db and db.expandedZones then
             for _, zoneName in ipairs(addon:GetSortedZones(expansionKey)) do
                 local key = expansionKey .. ":" .. zoneName
                 db.expandedZones[key] = nil  -- nil = default expanded
             end
         end
-    end
-
-    -- Update expansion panel visuals (visible frames only)
-    self:UpdateHierarchySelection(self.expansionScrollBox, "expansionKey", prevSelected, expansionKey,
-        function() return self.selectedExpansionKey end)
-
-    -- Clear quest selection and preview when switching expansions (before build so auto-select targets new expansion)
-    if prevSelected ~= expansionKey then
         self.selectedQuestID = nil
         self.selectedRecordID = nil
         if db then
@@ -820,10 +842,13 @@ function QuestsTab:BuildExpansionDisplay(visibilityCache)
     end
 
     -- Reuse DataProvider: Flush and insert new elements
+    self:SetSearchGroups(searchText, elements, "expansionKey")
     self.expansionDataProvider:Flush()
     if #elements > 0 then
         self.expansionDataProvider:InsertTable(elements)
     end
+
+    if self.searchGroups then return false end
 
     -- Build lookup set for O(1) visibility checks
     local visibleExpansions = {}
@@ -858,12 +883,11 @@ function QuestsTab:BuildZoneQuestDisplay(visibilityCache)
     if not self.zoneQuestScrollBox or not self.zoneQuestDataProvider then return end
 
     local elements = {}
-    local expansionKey = self.selectedExpansionKey
+    local filter = self:GetCompletionFilter()
+    local searchText = self:GetActiveSearchText()
 
-    if expansionKey then
-        local filter = self:GetCompletionFilter()
-        local searchText = self:GetActiveSearchText()
-
+    for _, expansionKey in ipairs(self.searchGroups or { self.selectedExpansionKey }) do
+        local searchGroupKey = self.searchGroups and expansionKey
         for _, zoneName in ipairs(addon:GetSortedZones(expansionKey)) do
             local zoneQuests = {}
             for _, questKey in ipairs(addon:GetQuestsForZone(expansionKey, zoneName)) do
@@ -889,9 +913,13 @@ function QuestsTab:BuildZoneQuestDisplay(visibilityCache)
                 end
             end
             if #zoneQuests > 0 then
-                table.insert(elements, { isZone = true, expansionKey = expansionKey, zoneName = zoneName })
-                if self:IsZoneExpanded(expansionKey, zoneName) then
+                table.insert(elements, {
+                    isZone = true, expansionKey = expansionKey, zoneName = zoneName,
+                    searchGroupKey = searchGroupKey,
+                })
+                if searchGroupKey or self:IsZoneExpanded(expansionKey, zoneName) then
                     for _, quest in ipairs(zoneQuests) do
+                        quest.searchGroupKey = searchGroupKey
                         table.insert(elements, quest)
                     end
                 end
@@ -932,6 +960,9 @@ function QuestsTab:ToggleZone(expansionKey, zoneName)
 end
 
 function QuestsTab:SelectQuest(elementData)
+    if elementData.searchGroupKey then
+        CommitExpansion(self, elementData.searchGroupKey)
+    end
     local questID = elementData.questID
     local recordID = elementData.recordID
 
@@ -952,8 +983,7 @@ function QuestsTab:SelectQuest(elementData)
             if frame.questID then
                 local wasSelected = frame.questID == prevSelectedQuest and
                     (not prevSelectedRecord or frame.recordID == prevSelectedRecord)
-                local isSelected = frame.questID == questID and
-                    (not recordID or frame.recordID == recordID)
+                local isSelected = IsSelectedQuestRow(frame)
                 if wasSelected or isSelected then
                     ApplyQuestRowState(frame, isSelected)
                 end
@@ -994,7 +1024,7 @@ function QuestsTab:UpdateEmptyStates()
     local hasQuests = addon:GetQuestCount() > 0
     local expansionResults = self.expansionDataProvider and self.expansionDataProvider:GetSize() or 0
     local hasVisibleExpansions = expansionResults > 0
-    local hasExpansion = self.selectedExpansionKey ~= nil
+    local hasExpansion = self.searchGroups ~= nil or self.selectedExpansionKey ~= nil
     local questResults = self.zoneQuestDataProvider and self.zoneQuestDataProvider:GetSize() or 0
     local showQuestList = hasQuests and hasVisibleExpansions and hasExpansion and questResults > 0
     local showNoResults = hasQuests and ((not hasVisibleExpansions) or (hasExpansion and questResults == 0))
@@ -1032,12 +1062,14 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
     end
 end)
 
-addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
+local function RefreshQuestSelection()
     if QuestsTab:IsShown() then
         NormalizeSavedQuestSelection(QuestsTab)
         QuestsTab:RefreshDisplay()
     end
-end)
+end
+addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, RefreshQuestSelection)
+addon:RegisterInternalEvent(addon.Events.QUEST_FACTION_CHANGED, RefreshQuestSelection)
 
 addon:RegisterWoWEvent("QUEST_DATA_LOAD_RESULT", function(questID, success)
     local frame = QuestsTab.hoveredQuestFrame

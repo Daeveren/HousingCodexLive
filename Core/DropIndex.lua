@@ -37,19 +37,26 @@ local SOURCE_CATEGORY_INFO = {
         labelKey = "DROPS_CATEGORY_SHOP",
         order = 5,
     },
+    ["talebound"] = {
+        icon = "Interface\\Icons\\INV_Misc_Coin_17",
+        labelKey = "DROPS_CATEGORY_TALEBOUND",
+        order = 6,
+    },
 }
 
 local SOURCE_TEXT_PRIORITY = {
     ["encounter"] = 1,
     ["treasure"] = 2,
     ["endeavor"] = 3,
-    ["drop"] = 4,
-    ["shop"] = 5,
+    ["talebound"] = 4,
+    ["drop"] = 5,
+    ["shop"] = 6,
 }
 
 -- Runtime data structures
 -- dropHierarchy[category] = { sources = { { sourceName, sourceCategory, decorIds } } }
 addon.dropHierarchy = {}
+addon.dropPriceSources = {}
 addon.dropIndexBuilt = false
 addon.dropSourceLookupBuilt = false
 addon.dropCategoryProgressCache = {}
@@ -62,6 +69,7 @@ end
 local function FormatDropSourceText(category, sourceName)
     local displayName = addon:GetLocalizedSourceName(sourceName) or sourceName
     if not displayName then return nil end
+    if category == "talebound" then return displayName end
 
     local categoryInfo = SOURCE_CATEGORY_INFO[category]
     local label = categoryInfo and categoryInfo.labelKey and L[categoryInfo.labelKey]
@@ -80,6 +88,7 @@ function addon:BuildDropSourceLookup()
     if self.dropSourceLookupBuilt then return end
     self.decorDropSourceText = self.decorDropSourceText or {}
     wipe(self.decorDropSourceText)
+    wipe(self.dropPriceSources)
     local sourceTextPriority = {}
     for category, sources in pairs(self.DropSourceData) do
         for _, sourceData in ipairs(sources) do
@@ -87,6 +96,9 @@ function addon:BuildDropSourceLookup()
             if sourceText then
                 local priority = SOURCE_TEXT_PRIORITY[category] or 99
                 for _, decorId in ipairs(sourceData.decorIds or {}) do
+                    if sourceData.itemCosts and sourceData.itemCosts[decorId] then
+                        self.dropPriceSources[decorId] = sourceData
+                    end
                     if not sourceTextPriority[decorId] or priority < sourceTextPriority[decorId] then
                         self.decorDropSourceText[decorId] = sourceText
                         sourceTextPriority[decorId] = priority
@@ -100,6 +112,25 @@ end
 
 function addon:GetDropSourceText(decorId)
     return self.decorDropSourceText and self.decorDropSourceText[decorId]
+end
+
+-- Resolve the currency at display time. Keep native links and the search index intact.
+function addon:WithDropPrice(decorId, sourceText)
+    local source = self.dropPriceSources[decorId]
+    if not source then return sourceText end
+    if not sourceText or sourceText == "" then
+        sourceText = self:GetLocalizedSourceName(source.sourceName)
+    end
+    local price = source.itemCosts[decorId] .. " " .. self:GetLocalizedCurrencyName(source.currencyName)
+    if sourceText:find(price, 1, true) then return sourceText end
+    return sourceText .. "\n" .. price
+end
+
+local function ResolvePricedDrops()
+    if not addon.dataLoaded then return end
+    for decorId in pairs(addon.dropPriceSources) do
+        addon:ResolveRecord(decorId)
+    end
 end
 
 function addon:ResolveDropShopRecords()
@@ -162,6 +193,8 @@ function addon:BuildDropIndex()
                 sourceName = sourceData.sourceName or L["UNKNOWN"],
                 sourceCategory = category,
                 decorIds = sourceData.decorIds or {},
+                currencyName = sourceData.currencyName,
+                itemCosts = sourceData.itemCosts,
             }
 
             table.insert(self.dropHierarchy[category].sources, entry)
@@ -265,14 +298,17 @@ end
 -- Event Handlers
 --------------------------------------------------------------------------------
 
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKind)
     wipe(addon.dropCategoryProgressCache)
     addon.dropUniqueProgressCache = nil
+    -- A storage refresh clears hidden records from the search pool.
+    if updateKind == "bulk" then ResolvePricedDrops() end
 end)
 
 addon:RegisterInternalEvent("DATA_LOADED", function()
     addon:BuildDropSourceLookup()
     addon:ResolveDropShopRecords()
+    ResolvePricedDrops()
     addon:EnrichDropSourceText()
 end)
 

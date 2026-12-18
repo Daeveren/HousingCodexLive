@@ -6,7 +6,7 @@
 ## Notes-ruRU: Ищите декор для дома, рассматривайте его в 3D и узнавайте, где его получить.
 ## Notes-zhCN: 查找住宅装饰，查看 3D 预览并了解获取方式。
 ## Author: Daev
-## Version: 3.8.5
+## Version: 3.9.0
 ## SavedVariables: HousingCodexDB
 ## IconTexture: Interface\AddOns\HousingCodex\HC
 ## AddonCompartmentFunc: HousingCodex_OnAddonCompartmentClick

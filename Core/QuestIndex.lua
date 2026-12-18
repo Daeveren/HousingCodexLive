@@ -51,11 +51,28 @@ local function ParseQuestID(sourceText)
     return nil
 end
 
--- Resolve the quest key for a scraped entry: questId, else override by name, else questName
+local indexedFaction
+
+local function GetQuestFaction()
+    local faction = UnitFactionGroup("player")
+    if type(issecretvalue) == "function" and issecretvalue(faction) then return nil end
+    if faction == "Alliance" or faction == "Horde" then return faction end
+end
+
+-- Use one faction snapshot for both lookups. A neutral character can browse
+-- the shared title without inheriting a quest link from a name override.
 local function ResolveQuestKey(entry)
+    if entry.questIdsByFaction then
+        return entry.questIdsByFaction[indexedFaction] or entry.questName
+    end
     return entry.questId
         or (entry.questName and addon.QuestIdOverrides and addon.QuestIdOverrides[entry.questName])
         or entry.questName
+end
+
+function addon:GetFactionQuestKey(recordID)
+    local entry = self.DecorToQuestLookup and self.DecorToQuestLookup[recordID]
+    if entry and entry.questIdsByFaction then return ResolveQuestKey(entry) end
 end
 
 -- Request async loading of quest title
@@ -79,6 +96,7 @@ function addon:BuildQuestIndex()
     -- Guard: prevent QUEST_DATA_LOAD_RESULT from calling BuildQuestHierarchy
     -- while we're still building the index (step 2 hasn't populated zones yet)
     self.buildingQuestIndex = true
+    indexedFaction = GetQuestFaction()
 
     local startTime = debugprofilestop()
 
@@ -99,7 +117,6 @@ function addon:BuildQuestIndex()
         for recordID, questData in pairs(self.DecorToQuestLookup) do
             -- Only index if the record exists in our data (ResolveRecord covers HiddenInCatalog items)
             if self:ResolveRecord(recordID) then
-                -- Use questId if available, check override table, then fall back to questName
                 local questKey = ResolveQuestKey(questData)
                 if questKey then
                     if not self.questIndex[questKey] then
@@ -273,6 +290,22 @@ function addon:BuildQuestHierarchy()
     local elapsedMs = math.floor(debugprofilestop() - startTime)
     self:Debug(string.format("Built quest hierarchy in %d ms", elapsedMs))
 end
+
+-- Keep the index lazy. Recover a neutral or unavailable tag on faction
+-- selection or the next world entry, including cached synchronous titles.
+local function RefreshFactionQuests()
+    if not addon.dataLoaded or not addon.questIndexBuilt or addon.buildingQuestIndex then return end
+    local faction = GetQuestFaction()
+    if not faction or faction == indexedFaction then return end
+    addon:BuildQuestIndex()
+    addon:BuildQuestHierarchy()
+    addon:FireEvent(addon.Events.QUEST_FACTION_CHANGED)
+end
+
+addon:RegisterWoWEvent("NEUTRAL_FACTION_SELECT_RESULT", function(success)
+    if success then RefreshFactionQuests() end
+end)
+addon:RegisterWoWEvent("PLAYER_ENTERING_WORLD", RefreshFactionQuests)
 
 -- Get sorted list of expansion keys (newest first, Unknown last)
 function addon:GetSortedExpansions()

@@ -401,6 +401,50 @@ function TabBaseMixin:RestoreSuppressedPreview(hasElements, recordID)
     end
 end
 
+-- A search uses the left column's ordered matches. An empty table is an active
+-- search with no results, while nil means normal single-group browsing.
+function TabBaseMixin:SetSearchGroups(searchText, elements, keyField)
+    self.searchGroups = nil
+    self.groupSearchText = searchText
+    if searchText == "" then return end
+    local keys = {}
+    for i, element in ipairs(elements) do
+        keys[i] = element[keyField]
+    end
+    self.searchGroups = keys
+end
+
+function TabBaseMixin:SearchResultLabel(groupName, name)
+    if not groupName then return name end
+    return groupName .. "  —  " .. name
+end
+
+-- Select from provider data even when the target has no frame, or the whole
+-- list fits and scrolling cannot move it. Keep a leading zone header in view.
+function TabBaseMixin:JumpToSearchGroup(scrollBox, key)
+    local provider = scrollBox and scrollBox:GetDataProvider()
+    if not self.searchGroups or not provider then return end
+    local function inGroup(row)
+        return (row.searchGroupKey or row.sourceCategory) == key
+    end
+    local result = provider:FindElementDataByPredicate(function(row)
+        return inGroup(row) and not row.isZoneHeader and not row.isZone
+    end)
+    if not result then return end
+    scrollBox:ScrollToElementDataByPredicate(inGroup, ScrollBoxConstants.AlignBegin, nil,
+        ScrollBoxConstants.NoScrollInterpolation)
+    self.selectionPreviewSuppressed = nil
+    return result
+end
+
+-- Source searches may keep the full inventory. Prefer the actual item hit.
+function TabBaseMixin:FirstSearchDecor(decorIds, matchesName)
+    for _, decorId in ipairs(decorIds) do
+        if matchesName(decorId, self.groupSearchText) then return decorId end
+    end
+    return decorIds[1]
+end
+
 --------------------------------------------------------------------------------
 -- Source-Category Tab Framework
 -- Shared lifecycle, panels, selection, and display-building for tabs that use
@@ -577,7 +621,13 @@ function TabBaseMixin:SetupCategoryButton(frame, elementData)
         frame.label = label
 
         frame:EnableMouse(true)
-        frame:SetScript("OnClick", function(f) self:SelectCategory(f.category) end)
+        frame:SetScript("OnClick", function(f)
+            if self.searchGroups then
+                self:SelectSearchSource(f.category)
+            else
+                self:SelectCategory(f.category)
+            end
+        end)
         frame:SetScript("OnEnter", function(f)
             if self.selectedCategory ~= f.category then
                 f.bg:SetColorTexture(unpack(COLORS.PANEL_HOVER))
@@ -615,11 +665,11 @@ function TabBaseMixin:SetupCategoryButton(frame, elementData)
     addon:SetFontSize(frame.percentLabel, 11, "")
 end
 
-function TabBaseMixin:SetCommittedCategory(category)
+function TabBaseMixin:SetCommittedCategory(category, selectingSource)
     local prevSelected = self.selectedCategory
     local categoryChanged = prevSelected ~= category
 
-    if categoryChanged then
+    if categoryChanged and not selectingSource then
         self.selectedSourceName = nil
         self.selectedDecorId = nil
         addon:FireEvent("RECORD_SELECTED", nil)
@@ -632,6 +682,28 @@ function TabBaseMixin:SetCommittedCategory(category)
 
     self:UpdateHierarchySelection(self.categoryScrollBox, "category", prevSelected, category,
         function() return self.selectedCategory end)
+end
+
+local function DecorMatchesSearch(decorId, searchText)
+    local name = addon:ResolveDecorName(decorId, addon:GetRecord(decorId))
+    return name and addon:NormalizeSearchText(name):find(searchText, 1, true)
+end
+
+function TabBaseMixin:SelectSearchSource(category)
+    local source = self:JumpToSearchGroup(self.sourceScrollBox, category)
+    if not source then return end
+    self:HandleItemSelection({
+        fromGroup = true,
+        sourceCategoryKey = category,
+        sourceNameKey = source.sourceName,
+        decorId = self:FirstSearchDecor(source.decorIds, DecorMatchesSearch),
+    })
+end
+
+function TabBaseMixin:GroupSourceLabel(category, name)
+    if not self.searchGroups then return name end
+    local info = self.cfg.getCategoryInfo(category)
+    return self:SearchResultLabel(info and addon.L[info.labelKey] or category, name)
 end
 
 function TabBaseMixin:SelectCategory(category)
@@ -743,8 +815,6 @@ function TabBaseMixin:InitializeSourceFrame(frame)
             decorId = decorIds[1],
             sourceNameKey = f.sourceNameKey,
             sourceCategoryKey = f.sourceCategoryKey,
-            isSourceRow = true,
-            sourceFrame = f,
         })
     end)
     frame:SetScript("OnEnter", function(f)
@@ -808,69 +878,46 @@ function TabBaseMixin:UpdateDecorSelectionVisual(row, isSelected, textBrightness
     end
 end
 
-function TabBaseMixin:HandleItemSelection(params)
-    if self.selectedCategory ~= params.sourceCategoryKey then
-        self:SetCommittedCategory(params.sourceCategoryKey)
-        self.usingSearchFallbackCategory = false
-    end
-
-    local isCurrentlySelected = self.selectedCategory == params.sourceCategoryKey
-        and self.selectedSourceName == params.sourceNameKey
-        and self.selectedDecorId == params.decorId
-
-    if isCurrentlySelected then
-        if params.isSourceRow then
-            self:UpdateSourceSelectionVisual(params.sourceFrame, false)
-        else
-            self:UpdateDecorSelectionVisual(params.decorRow, false, params.decorRow.textBrightness)
+-- Refresh the visible cards after committing selection. Off-screen cards use
+-- the same identity checks on their next bind, including after a jump.
+function TabBaseMixin:RefreshNestedSelection(scrollBox, matchesSource, updateSource)
+    scrollBox:ForEachFrame(function(frame)
+        if frame.isZoneHeader then return end
+        local selected = matchesSource(self, frame)
+        updateSource(self, frame, selected)
+        for i, row in ipairs(frame.decorRows or {}) do
+            if frame.decorIds and i > #frame.decorIds then break end
+            self:UpdateDecorSelectionVisual(row, selected and row.decorId == self.selectedDecorId,
+                row.textBrightness or 0.7)
         end
-        self.selectedSourceName = nil
-        self.selectedDecorId = nil
-        addon:FireEvent("RECORD_SELECTED", nil)
-    else
-        if self.selectedSourceName then
-            self.sourceScrollBox:ForEachFrame(function(f)
-                if f.sourceCategoryKey == self.selectedCategory and f.sourceNameKey == self.selectedSourceName then
-                    self:UpdateSourceSelectionVisual(f, false)
-                end
-            end)
-        end
-        if self.selectedDecorId then
-            self.sourceScrollBox:ForEachFrame(function(f)
-                if f.decorRows then
-                    for _, row in pairs(f.decorRows) do
-                        if row.decorId == self.selectedDecorId
-                            and f.sourceCategoryKey == self.selectedCategory
-                            and f.sourceNameKey == self.selectedSourceName then
-                            self:UpdateDecorSelectionVisual(row, false, row.textBrightness or 0.7)
-                        end
-                    end
-                end
-            end)
-        end
-
-        self.selectedSourceName = params.sourceNameKey
-        self.selectedDecorId = params.decorId
-        if params.isSourceRow then
-            self:UpdateSourceSelectionVisual(params.sourceFrame, true)
-        else
-            self:UpdateDecorSelectionVisual(params.decorRow, true, params.decorRow.textBrightness)
-        end
-        addon:FireEvent("RECORD_SELECTED", params.decorId)
-    end
+    end)
 end
 
-function TabBaseMixin:RestoreSelectionOnLeave()
-    if self.usingSearchFallbackCategory then
-        addon:FireEvent("RECORD_SELECTED", nil)
-        return
+function TabBaseMixin:IsSelectedSource(row)
+    return self.selectedCategory == row.sourceCategoryKey and self.selectedSourceName == row.sourceNameKey
+end
+
+function TabBaseMixin:HandleItemSelection(params)
+    local deselect = not params.fromGroup and self:IsSelectedSource(params)
+        and self.selectedDecorId == params.decorId
+    if self.selectedCategory ~= params.sourceCategoryKey then
+        self:SetCommittedCategory(params.sourceCategoryKey, true)
     end
+    if deselect then
+        self.selectedSourceName = nil
+        self.selectedDecorId = nil
+    else
+        self.selectedSourceName = params.sourceNameKey
+        self.selectedDecorId = params.decorId
+    end
+    self:RefreshNestedSelection(self.sourceScrollBox, self.IsSelectedSource, self.UpdateSourceSelectionVisual)
     addon:FireEvent("RECORD_SELECTED", self.selectedDecorId)
 end
 
---------------------------------------------------------------------------------
--- Decor Rows (inside source frames)
---------------------------------------------------------------------------------
+function TabBaseMixin:RestoreSelectionOnLeave()
+    if self.selectionPreviewSuppressed then return end
+    addon:FireEvent("RECORD_SELECTED", self.selectedDecorId)
+end
 
 function TabBaseMixin:SetupDecorRows(frame, decorIds)
     for i, decorId in ipairs(decorIds) do
@@ -923,8 +970,6 @@ function TabBaseMixin:SetupDecorRows(frame, decorIds)
                     decorId = did,
                     sourceNameKey = r.sourceNameKey,
                     sourceCategoryKey = r.sourceCategoryKey,
-                    isSourceRow = false,
-                    decorRow = r,
                 })
             end)
             row:SetScript("OnEnter", function(r)
@@ -1024,8 +1069,7 @@ function TabBaseMixin:SourceMatchesSearch(sourceData, searchText, category)
     end
 
     for _, decorId in ipairs(sourceData.decorIds or {}) do
-        local name = addon:ResolveDecorName(decorId, addon:GetRecord(decorId))
-        if name and addon:NormalizeSearchText(name):find(searchText, 1, true) then
+        if DecorMatchesSearch(decorId, searchText) then
             return true
         end
     end
@@ -1103,8 +1147,8 @@ end
 -- Display Building
 --
 -- Searches, completion filters, and visibility changes only hide rows. They do
--- not rewrite the committed category/source/decor selection. Explicit category
--- clicks continue to clear the source selection in SelectCategory.
+-- not rewrite the committed category/source/decor selection. A search group
+-- click selects its first result. Ordinary category switches clear selection.
 --------------------------------------------------------------------------------
 
 function TabBaseMixin:BuildCategoryDisplay(visCache)
@@ -1127,12 +1171,13 @@ function TabBaseMixin:BuildCategoryDisplay(visCache)
         end
     end
 
+    self:SetSearchGroups(searchText, elements, "category")
     self.categoryDataProvider:Flush()
     if #elements > 0 then
         self.categoryDataProvider:InsertTable(elements)
     end
 
-    if #elements > 0 and self.selectedCategory == nil then
+    if not self.searchGroups and #elements > 0 and self.selectedCategory == nil then
         self:SelectCategory(elements[1].category)
         return true
     end
@@ -1145,33 +1190,7 @@ function TabBaseMixin:BuildSourceDisplay(visCache)
     local elements = {}
     local filter = self:GetCompletionFilter()
     local searchText = self:GetActiveSearchText()
-    local category = self.selectedCategory
-    local usingSearchFallback = false
-
-    local function HasVisibleSource(candidateCategory)
-        if not candidateCategory then return false end
-        for _, sourceData in ipairs(self.cfg.getSourcesForCategory(candidateCategory)) do
-            if self:GetVisibleSourceElement(sourceData, candidateCategory, filter, searchText, visCache) then
-                return true
-            end
-        end
-        return false
-    end
-
-    -- Drops searches span all source categories. When the committed category has
-    -- no match, render the first matching category without changing saved/user
-    -- selection; clearing the search restores the committed category.
-    if searchText ~= "" and self.cfg.searchFallbackToVisibleCategory and not HasVisibleSource(category) then
-        for _, candidateCategory in ipairs(self.cfg.getSortedCategories()) do
-            if HasVisibleSource(candidateCategory) then
-                category = candidateCategory
-                usingSearchFallback = category ~= self.selectedCategory
-                break
-            end
-        end
-    end
-
-    if category then
+    for _, category in ipairs(self.searchGroups or { self.selectedCategory }) do
         for _, sourceData in ipairs(self.cfg.getSourcesForCategory(category)) do
             local visibleSourceData = self:GetVisibleSourceElement(sourceData, category, filter, searchText, visCache)
             if visibleSourceData then
@@ -1184,11 +1203,7 @@ function TabBaseMixin:BuildSourceDisplay(visCache)
     if #elements > 0 then
         self.sourceDataProvider:InsertTable(elements)
     end
-
-    self.usingSearchFallbackCategory = usingSearchFallback
-    if not usingSearchFallback then
-        self:RestoreSuppressedPreview(#elements > 0, self.selectedDecorId)
-    end
+    self:RestoreSuppressedPreview(#elements > 0, self.selectedDecorId)
     self:UpdateEmptyStates()
 end
 
@@ -1242,12 +1257,12 @@ function TabBaseMixin:UpdateEmptyStates()
     local hasResults = sourceResults > 0
     local searchText = self:GetActiveSearchText()
     local hasActiveFilter = (searchText ~= "") or (self:GetCompletionFilter() ~= "all")
-    local showSourceList = hasSources and hasSelection and hasResults
+    local showSourceList = hasSources and (hasSelection or searchText ~= "") and hasResults
     local showNoResults = hasSources and not hasResults
         and (hasSelection or hasActiveFilter or not hasVisibleCategories)
     local showNoCategory = hasSources and hasVisibleCategories and not hasSelection and not hasActiveFilter
 
-    if not hasResults or self.usingSearchFallbackCategory then
+    if not hasResults then
         self:SuppressPreviewWhileEmpty(self.selectedDecorId ~= nil)
     end
 

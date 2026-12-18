@@ -19,6 +19,7 @@ local STANDING_REACTION = {
 -- names for arbitrary target ranks. We ship addon-side translations for known
 -- required ranks.
 local FRIENDSHIP_STANDING_KEYS = {
+    ["Ally"] = "RENOWN_STANDING_ALLY",
     ["Friend"] = "RENOWN_STANDING_FRIEND",
     ["Good Friend"] = "RENOWN_STANDING_GOOD_FRIEND",
 }
@@ -251,6 +252,9 @@ local function IndexFactionSources(factionEntry)
         for _, decorId in ipairs(vendorDecorIDs) do
             local association = associationsByDecorID[decorId]
             if association then
+                -- A faction's merchants can have different stock. Keep the
+                -- tooltip list in the same scope as the Vendors tab gate.
+                AddToListMap(factionEntry.vendorsByDecorID, decorId, vendor)
                 local vendorSources = addon.renownSourcesByVendorDecorID[vendor.npcId]
                 if not vendorSources then
                     vendorSources = {}
@@ -547,6 +551,7 @@ function addon:BuildRenownIndex()
                 group = factionData.group,
                 rewards = factionData.rewards,
                 vendors = factionData.vendors,
+                vendorsByDecorID = {},
                 resolvedDecorEntries = resolvedDecorEntries,
                 resolvedDecorIds = resolvedDecorIds,
             }
