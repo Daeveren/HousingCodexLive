@@ -2,6 +2,12 @@
 
 All notable changes to Housing Codex.
 
+**3.9.1** (2026-12-20)
+
+**Changed**
+- Updated Midnight decor vendor data
+- Preparations for the upcoming patch 12.2.0
+
 **3.9.0** (2026-12-18)
 
 **Added**

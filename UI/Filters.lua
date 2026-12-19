@@ -653,7 +653,7 @@ function Filters:RestoreState()
             -- Restore sort type (only native sorts go to catalogSearcher)
             local sortType = addon.db.browser.sortType or 0
             if sortType < addon.CONSTANTS.CUSTOM_SORT_THRESHOLD then
-                searcher:SetSortType(sortType)
+                addon:ApplyNativeSortType(searcher, sortType)
             end
 
             searcher:SetAllowedIndoors(db.indoors ~= false)

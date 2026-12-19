@@ -327,8 +327,7 @@ function Grid:SetSortType(sortType)
     local isNative = sortType < CONSTS.CUSTOM_SORT_THRESHOLD
 
     if isNative then
-        if addon.catalogSearcher then
-            addon.catalogSearcher:SetSortType(sortType)
+        if addon:ApplyNativeSortType(addon.catalogSearcher, sortType) then
             addon:RequestSearch()
         end
     else
@@ -510,8 +509,8 @@ function Grid:Create(parent)
 
     -- Apply saved sort type (only native sorts go to catalogSearcher)
     local savedSortType = addon.db and addon.db.browser and addon.db.browser.sortType
-    if savedSortType and savedSortType < CONSTS.CUSTOM_SORT_THRESHOLD and addon.catalogSearcher then
-        addon.catalogSearcher:SetSortType(savedSortType)
+    if savedSortType and savedSortType < CONSTS.CUSTOM_SORT_THRESHOLD then
+        addon:ApplyNativeSortType(addon.catalogSearcher, savedSortType)
     end
 
     addon:Debug("Grid created with tile size: " .. self.tileSize)

@@ -149,7 +149,10 @@ addon.CONSTANTS = {
         [69] = "SIZE_HUGE",    -- Enum.HousingCatalogEntrySize.Huge
     },
 
-    -- Sort types (native = HousingCatalogSearcher, client-side >= CUSTOM_SORT_THRESHOLD)
+    -- Sort types (native = HousingCatalogSearcher, client-side >= CUSTOM_SORT_THRESHOLD).
+    -- The native values are addon IDs saved in HousingCodexDB.browser.sortType, not
+    -- Blizzard enum values: 12.2 renumbers Enum.HousingCatalogSortType (DateAcquired = 0,
+    -- DateAdded = 1, Alphabetical = 2), so addon:ApplyNativeSortType() translates them.
     CUSTOM_SORT_THRESHOLD = 100,
     SORT_NATIVE_NEWEST = 0,    -- Enum.HousingCatalogSortType.DateAdded
     SORT_NATIVE_ALPHA = 1,     -- Enum.HousingCatalogSortType.Alphabetical
@@ -337,6 +340,25 @@ addon.CONSTANTS = {
 -- SetBackdrop keeps a reference to the table it is given, so treat shared backdrop tables as
 -- immutable: to vary one frame, CopyTable() the backdrop and edit the copy before SetBackdrop.
 addon.CONSTANTS.PANEL_BACKDROP = addon.CONSTANTS.TOGGLE_BUTTON_BACKDROP
+
+-- Saved native sort ID -> Enum.HousingCatalogSortType, read by name so the 12.2 renumbering
+-- keeps "Newest" on DateAdded and "A-Z" on Alphabetical. The fallbacks are the 12.1.7 values.
+do
+    local sortEnum = Enum.HousingCatalogSortType
+    addon.CONSTANTS.NATIVE_SORT_ENUM = {
+        [addon.CONSTANTS.SORT_NATIVE_NEWEST] = sortEnum and sortEnum.DateAdded or 0,
+        [addon.CONSTANTS.SORT_NATIVE_ALPHA] = sortEnum and sortEnum.Alphabetical or 1,
+    }
+end
+
+-- Applies a saved native sort ID to a catalog searcher. Returns true when it was applied;
+-- client-side sorts (>= CUSTOM_SORT_THRESHOLD) and unknown IDs are left to the caller.
+function addon:ApplyNativeSortType(searcher, sortType)
+    local nativeValue = sortType and addon.CONSTANTS.NATIVE_SORT_ENUM[sortType]
+    if not searcher or nativeValue == nil then return false end
+    searcher:SetSortType(nativeValue)
+    return true
+end
 
 function addon.IsRoomRecord(record)
     return record ~= nil and record.entryType == addon.CONSTANTS.ROOM_ENTRY_TYPE
