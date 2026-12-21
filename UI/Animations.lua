@@ -344,20 +344,8 @@ local SHIMMER_BAND_WIDTH = 0.35  -- highlight band half-width, fraction of text 
 local SHIMMER_TICK = 0.06        -- rebuild throttle (~17fps)
 local SHIMMER_HIGHLIGHT = { 1, 0.98, 0.8 }
 
--- UTF-8 safe character splitter (pure Lua 5.1, no client helpers required)
-local function SplitIntoChars(text)
-    local chars = {}
-    local i = 1
-    local len = #text
-    while i <= len do
-        local b = text:byte(i)
-        local size = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
-        chars[#chars + 1] = text:sub(i, i + size - 1)
-        i = i + size
-    end
-    return chars
-end
-addon.SplitUTF8Chars = SplitIntoChars
+-- UTF-8 safe character splitter, shared from Core/Init.lua
+local SplitIntoChars = addon.SplitUTF8Chars
 
 local function BuildShimmerText(state, sweepProgress)
     local base = state.baseColor

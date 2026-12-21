@@ -269,7 +269,8 @@ function Categories:BuildSubcategoryView()
     end
 
     -- Back button
-    local backBtn = self:CreateCategoryButton("< " .. L["CATEGORY_BACK"], nil)
+    local backBtn = self:CreateCategoryButton(L["CATEGORY_BACK"], nil)
+    self:ShowBackArrow(backBtn)
     self:PositionButton(backBtn, yOffset)
     backBtn:SetScript("OnClick", function()
         self:SetFocus(nil, nil)
@@ -342,6 +343,40 @@ function Categories:OnCategoryClick(categoryInfo)
     self:BuildDisplay()  -- Refresh selection highlight
 end
 
+-- Icon tint/alpha for the selected vs unselected state. Safe on rows without an
+-- icon (Back, "All") and on hidden icons: those are left untouched.
+local function ApplyIconState(btn, selected)
+    local icon = btn.icon
+    if not icon or not icon:IsShown() then return end
+    if selected then
+        local tint = CONSTS.CATEGORY_ICON_SELECTED_TINT
+        icon:SetVertexColor(tint[1], tint[2], tint[3])
+        icon:SetAlpha(CONSTS.CATEGORY_ICON_SELECTED_ALPHA)
+    else
+        icon:SetVertexColor(1, 1, 1)
+        icon:SetAlpha(CONSTS.CATEGORY_ICON_UNSELECTED_ALPHA)
+    end
+end
+
+-- Back row: the zone-header chevron turned to point left, in the label's gray,
+-- with the label moved right of it. Call after CreateCategoryButton.
+function Categories:ShowBackArrow(btn)
+    local chevron = CONSTS.EXPAND_CHEVRON
+    if not btn.backArrow then
+        local arrow = btn:CreateTexture(nil, "ARTWORK")
+        arrow:SetAtlas(chevron.ATLAS_COLLAPSED, false)
+        arrow:SetSize(chevron.SIZE, chevron.SIZE)
+        arrow:SetPoint("LEFT", PADDING, 0)
+        arrow:SetRotation(math.pi)
+        arrow:SetVertexColor(0.6, 0.6, 0.6, 1)
+        btn.backArrow = arrow
+    end
+    btn.backArrow:Show()
+    btn.label:ClearAllPoints()
+    btn.label:SetPoint("LEFT", PADDING + chevron.SIZE + 6, 0)
+    btn.label:SetPoint("RIGHT", -PADDING, 0)
+end
+
 function Categories:CreateCategoryButton(label, iconAtlas)
     local btn = self.buttonPool:Acquire()
     btn:SetHeight(BUTTON_HEIGHT)
@@ -382,10 +417,13 @@ function Categories:CreateCategoryButton(label, iconAtlas)
         end
         btn.icon:SetAtlas(iconAtlas)
         btn.icon:Show()
+        ApplyIconState(btn, false)  -- Pooled: reset tint/alpha on every acquire
         iconOffset = PADDING + ICON_SIZE + 6
     elseif btn.icon then
         btn.icon:Hide()
     end
+    -- Pooled: only the Back row shows the back arrow (ShowBackArrow)
+    if btn.backArrow then btn.backArrow:Hide() end
 
     -- Label (default to grayed out, selected buttons get white text)
     if not btn.label then
@@ -423,11 +461,13 @@ function Categories:SetButtonSelected(btn, selected)
         btn.bg:SetColorTexture(unpack(COLOR_BG_SELECTED))
         btn.selectionBorder:Show()
         btn.label:SetTextColor(1, 1, 1, 1)  -- White for selected
+        ApplyIconState(btn, true)
         self:AnimateSelectionBar(btn)
     else
         btn.bg:SetColorTexture(unpack(COLOR_BG_NORMAL))
         btn.selectionBorder:Hide()
         btn.label:SetTextColor(0.6, 0.6, 0.6, 1)  -- Grayed out for non-selected
+        ApplyIconState(btn, false)
     end
 end
 

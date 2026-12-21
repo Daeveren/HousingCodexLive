@@ -6,7 +6,6 @@
 local _, addon = ...
 
 local CONSTS = addon.CONSTANTS
-local COLORS = CONSTS.COLORS
 local GRID_OUTER_PAD = CONSTS.GRID_OUTER_PAD
 local GRID_CELL_GAP = CONSTS.GRID_CELL_GAP
 local DEFAULT_TILE_SIZE = CONSTS.DEFAULT_TILE_SIZE
@@ -61,7 +60,6 @@ local CAMERA_MAINTAIN = CONSTS.CAMERA.MODIFICATION_MAINTAIN
 -- Tile color values
 local COLOR_BG_NORMAL = { 0.06, 0.06, 0.08, 1 }
 local COLOR_BG_HOVER = { 0.1, 0.1, 0.12, 1 }
-local COLOR_BORDER_NORMAL = COLORS.BORDER
 local COLOR_COLLECTED = { 0.2, 0.8, 0.2 }  -- Green for owned items
 
 addon.Grid = {}
@@ -429,7 +427,7 @@ function Grid:CreateScrollBox(parent, tileSize)
         if tile.wishlistStar then tile.wishlistStar:Hide() end
         addon:ResetTileIconZoom(tile)
         addon:StopStarTwinkle(tile)
-        tile:SetBackdropBorderColor(unpack(COLOR_BORDER_NORMAL))
+        addon:SetTileSelected(tile, false)
         tile:SetBackdropColor(unpack(COLOR_BG_NORMAL))
         tile:SetScript("OnMouseDown", nil)
         tile:SetScript("OnEnter", nil)
@@ -466,9 +464,7 @@ function Grid:CreateScrollBox(parent, tileSize)
         end
 
         -- Selection state
-        if Grid.selectedRecordID == recordID then
-            tile:SetBackdropBorderColor(unpack(COLORS.GOLD))
-        end
+        addon:SetTileSelected(tile, recordID ~= nil and Grid.selectedRecordID == recordID)
 
         tile:SetScript("OnMouseDown", TileOnMouseDown)
         tile:SetScript("OnEnter", TileOnEnter)
@@ -552,14 +548,11 @@ function Grid:CreateEmptyState(parent)
     msg:SetTextColor(0.6, 0.6, 0.6, 1)
 
     -- Reset filters button
-    local btn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    btn:SetSize(120, 26)
-    btn:SetPoint("TOP", msg, "BOTTOM", 0, -16)
-    btn:SetText(addon.L["RESET_FILTERS"])
-    addon:RegisterButtonFont(btn, "GameFontNormal")
-    btn:SetScript("OnClick", function()
+    local btn = addon:CreateActionButton(frame, addon.L["RESET_FILTERS"], function()
         addon.Filters:ResetAllFilters()
     end)
+    btn:SetFixedSize(120, 26)
+    btn:SetPoint("TOP", msg, "BOTTOM", 0, -16)
 end
 
 function Grid:UpdateEmptyState()
@@ -806,19 +799,13 @@ function Grid:ReapplyFilters()
 end
 
 function Grid:SelectRecord(recordID)
-    local prevSelected = self.selectedRecordID
     self.selectedRecordID = recordID
 
     -- Update selection visuals on visible frames only
     if self.scrollBox and self.view then
         self.scrollBox:ForEachFrame(function(tile)
             if not tile.recordID then return end
-
-            if tile.recordID == recordID then
-                tile:SetBackdropBorderColor(unpack(COLORS.GOLD))
-            elseif tile.recordID == prevSelected then
-                tile:SetBackdropBorderColor(unpack(COLOR_BORDER_NORMAL))
-            end
+            addon:SetTileSelected(tile, tile.recordID == recordID)
         end)
     end
 
@@ -837,7 +824,7 @@ function Grid:ClearSelection()
     if self.scrollBox and self.view then
         self.scrollBox:ForEachFrame(function(tile)
             if tile.recordID == prevSelected then
-                tile:SetBackdropBorderColor(unpack(COLOR_BORDER_NORMAL))
+                addon:SetTileSelected(tile, false)
             end
         end)
     end

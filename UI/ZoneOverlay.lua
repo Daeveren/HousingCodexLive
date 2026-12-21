@@ -269,6 +269,10 @@ local function ShowPreview(itemRow, recordID)
     -- Fallback: 2D icon
     if previewModelScene then previewModelScene:Hide() end
     addon:SetIcon(previewFrame.icon, record.icon or FALLBACK_ICON, record.iconType)
+    if record.iconType ~= "atlas" then
+        -- An earlier atlas leaves its own texcoords behind; restore the icon crop
+        previewFrame.icon:SetTexCoord(unpack(addon.CONSTANTS.ICON_CROP_COORDS))
+    end
     previewFrame.icon:Show()
     previewFrame:Show()
 end
@@ -518,7 +522,12 @@ local function CreateOverlayFrame()
             row.name:Show()
             row.isHeader = false
 
-            addon:SetIcon(row.icon, elementData.icon or FALLBACK_ICON, elementData.iconType)
+            local rowIcon = elementData.icon or FALLBACK_ICON
+            addon:SetIcon(row.icon, rowIcon, elementData.iconType)
+            if elementData.iconType ~= "atlas" then
+                -- A recycled row that last showed an atlas keeps its texcoords
+                row.icon:SetTexCoord(unpack(addon.CONSTANTS.ICON_CROP_COORDS))
+            end
 
             row.name:SetText(elementData.decorName or "")
             if elementData.isCollected then

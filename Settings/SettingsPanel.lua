@@ -59,9 +59,11 @@ StaticPopupDialogs["HOUSINGCODEX_CUSTOM_FONT_CONFIRM"] = {
 -- Helper: Create checkbox with tooltip
 --------------------------------------------------------------------------------
 local checkboxRefreshers = {}
+-- Settings checkboxes are drawn larger than the addon default, to suit Blizzard's Settings window
+local SETTINGS_CHECKBOX_ART_SCALE = 0.75
 
 local function CreateCheckbox(parent, label, tooltip, getValue, setValue)
-    local check = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    local check = addon:CreateCheckbox(parent, SETTINGS_CHECKBOX_ART_SCALE)
     checkboxRefreshers[#checkboxRefreshers + 1] = function()
         check:SetChecked(getValue())
     end
@@ -126,7 +128,7 @@ local function CreateSectionHeader(parent, text, yOffset)
 end
 
 local function CreateResetButton(parent, labelKey, tooltipKey, onClick)
-    local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    local btn = CreateFrame("Button", nil, parent, "SharedButtonSmallTemplate")
     btn:SetSize(160, 24)
     btn:SetText(L[labelKey])
     addon:RegisterButtonFont(btn, "GameFontNormal")
@@ -278,7 +280,7 @@ function addon.Settings:Initialize()
     keybindLabel:SetTextColor(1, 0.82, 0)
 
     -- Keybind button
-    local keybindBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    local keybindBtn = CreateFrame("Button", nil, panel, "SharedButtonSmallTemplate")
     keybindBtn:SetPoint("LEFT", keybindLabel, "RIGHT", 10, 0)
     keybindBtn:SetSize(140, 28)
     addon:RegisterButtonFont(keybindBtn, "GameFontNormal")
@@ -690,9 +692,16 @@ function addon.Settings:Initialize()
     end)
     hiddenItemsBtn:SetPoint("TOPLEFT", COL1_X, yOffset - 28)
 
-    -- Addon version, right-aligned on the Hidden Items row
+    -- Report an Issue, right-aligned on the Hidden Items row: shows the issue tracker
+    -- link in the copy-link popup
+    local reportIssueBtn = CreateSettingsActionButton(panel, L["OPTIONS_REPORT_ISSUE"], L["OPTIONS_REPORT_ISSUE_TOOLTIP"], function(btn)
+        addon:ShowURLPopup(addon.CONSTANTS.ISSUES_URL, btn)
+    end)
+    reportIssueBtn:SetPoint("RIGHT", panel, "TOPRIGHT", -16, yOffset - 28 - addon.CONSTANTS.ACTION_BUTTON.HEIGHT / 2)
+
+    -- Addon version, right-aligned just above Report an Issue
     local versionText = addon:CreateFontString(panel, "ARTWORK", "GameFontNormalSmall")
-    versionText:SetPoint("RIGHT", panel, "TOPRIGHT", -16, yOffset - 28 - addon.CONSTANTS.ACTION_BUTTON.HEIGHT / 2)
+    versionText:SetPoint("BOTTOMRIGHT", reportIssueBtn, "TOPRIGHT", 0, 3)
     versionText:SetText(string.format(L["VERSION_FORMAT"], addon.version))
     versionText:SetTextColor(unpack(addon.CONSTANTS.COLORS.TEXT_DISABLED))
 

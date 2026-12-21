@@ -25,6 +25,9 @@ addon.decorRecords = {}
 
 -- Constants
 addon.CONSTANTS = {
+    -- Public issue tracker (Settings > Troubleshooting > Report an Issue)
+    ISSUES_URL = "https://github.com/Daeveren/HousingCodexLive/issues",
+
     -- Grid system
     GRID_OUTER_PAD = 6,
     GRID_CELL_GAP = 4,
@@ -53,6 +56,11 @@ addon.CONSTANTS = {
     CATEGORY_BUTTON_HEIGHT = 32,
     CATEGORY_ICON_SIZE = 20,
     CATEGORY_PADDING = 8,
+    -- Sidebar category icon states (UI/Categories.lua): the selected row's icon is
+    -- tinted warm gold at full alpha; the others stay white and slightly dimmed.
+    CATEGORY_ICON_SELECTED_TINT = { 1, 0.82, 0.35 },
+    CATEGORY_ICON_SELECTED_ALPHA = 1,
+    CATEGORY_ICON_UNSELECTED_ALPHA = 0.8,
 
     -- Icon display
     ICON_CROP_COORDS = { 0.08, 0.92, 0.08, 0.92 },  -- Standard WoW icon border crop
@@ -66,12 +74,28 @@ addon.CONSTANTS = {
     -- and the hover-zoom animation in UI/Animations.lua)
     TILE_ICON_INSETS = { LEFT = 6, TOP = 6, RIGHT = 6, BOTTOM = 20 },
 
+    -- Selected grid tile inner glow (addon:SetupTileFrame / addon:SetTileSelected):
+    -- one rounded inner-glow texture stretched just inside the border and tinted
+    -- gold; tools/render_tile_glow.py makes the texture.
+    TILE_SELECTION_GLOW = {
+        TEXTURE = "Interface\\AddOns\\HousingCodex\\Media\\TileSelectionGlow",
+        ALPHA = 0.25,            -- Vertex alpha multiplier on the texture's own edge-to-centre fade
+        INSET = 3,               -- Distance from the tile edge (inside the backdrop border)
+        SUBLEVEL = -1,           -- OVERLAY -1: above the ARTWORK icon, below OVERLAY badges
+    },
+
     -- Hierarchy layout (QuestsTab, AchievementsTab)
     HIERARCHY_PADDING = 8,              -- Padding for quest/achievement hierarchies
     HIERARCHY_ROW_HEIGHT = 26,          -- Quest/achievement row height
     HIERARCHY_HEADER_HEIGHT = 32,       -- Expansion/zone/category header height
     HIERARCHY_PANEL_WIDTH = 198,        -- Left panel width (expansions/categories)
     SELECTION_BORDER_WIDTH = 3,         -- Gold selection bar used by hierarchy rows
+    EXPAND_CHEVRON = {                  -- Zone header expand/collapse chevron (Quests, Vendors)
+        SIZE = 12,
+        LEFT = 8,
+        ATLAS_COLLAPSED = "friendslist-categorybutton-arrow-right",
+        ATLAS_EXPANDED = "friendslist-categorybutton-arrow-down",
+    },
     SOURCE_ROW_BASE_HEIGHT = 32,        -- Tier B source header height
     DECOR_ROW_HEIGHT = 24,              -- Tier B nested decor row height
     ITEM_SEARCH_MATCH = {              -- Vendors/Renown item-name matches
@@ -80,6 +104,9 @@ addon.CONSTANTS = {
         GUTTER = 24,
         COLOR = { 64 / 255, 1, 64 / 255, 1 },
     },
+    -- Amber escape around the matched part of a decor name; deliberately not
+    -- COLORS.GOLD, which selected rows use as their whole-name colour
+    SEARCH_MATCH_HIGHLIGHT = "|cFFFFA040",
 
     -- Colors (DaevTools palette)
     COLORS = {
@@ -792,6 +819,23 @@ function addon:ResetBackgroundTexture(bg)
     bg:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1))
 end
 
+-- Creates the zone header chevron texture once per recycled row (Quests, Vendors)
+function addon:CreateExpandChevron(parent)
+    local chevron = self.CONSTANTS.EXPAND_CHEVRON
+    local tex = parent:CreateTexture(nil, "OVERLAY")
+    tex:SetSize(chevron.SIZE, chevron.SIZE)
+    tex:SetPoint("LEFT", chevron.LEFT, 0)
+    tex:SetVertexColor(1, 1, 1, 1)
+    return tex
+end
+
+-- Sets the chevron art explicitly on every bind: right when collapsed, down when expanded
+function addon:SetExpandChevron(tex, isExpanded)
+    local chevron = self.CONSTANTS.EXPAND_CHEVRON
+    tex:SetAtlas(isExpanded and chevron.ATLAS_EXPANDED or chevron.ATLAS_COLLAPSED, false)
+    tex:SetVertexColor(1, 1, 1, 1)
+end
+
 -- Helper to create a centered empty-state frame with optional description
 function addon:CreateEmptyStateFrame(parent, messageKey, descKey, descWidth)
     local L = self.L
@@ -834,6 +878,21 @@ function addon:PrintTrackingResult(errorCode, startedKey, failedKey, maxKey, alr
     end
 end
 
+-- UTF-8 safe character splitter (pure Lua 5.1, no client helpers required)
+local function SplitUTF8Chars(text)
+    local chars = {}
+    local i = 1
+    local len = #text
+    while i <= len do
+        local b = text:byte(i)
+        local size = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+        chars[#chars + 1] = text:sub(i, i + size - 1)
+        i = i + size
+    end
+    return chars
+end
+addon.SplitUTF8Chars = SplitUTF8Chars
+
 local SEARCH_PUNCTUATION_REPLACEMENTS = {
     ["‘"] = "'",
     ["’"] = "'",
@@ -860,6 +919,52 @@ function addon:NormalizeSearchText(text)
     return strlower(strtrim(normalized))
 end
 
+-- Wraps the first part of displayText that matches normalizedSearch (a query that
+-- already went through NormalizeSearchText) in the gold highlight escape, keeping
+-- the name's own spelling and case. Rebuilds the normalized name one character at a
+-- time with the same replacements, remembering which original character each byte
+-- came from. Returns displayText unchanged when there is no query or match, when the
+-- rebuild disagrees with NormalizeSearchText, or when displayText holds a '|' (an
+-- escape sequence could be split).
+function addon:HighlightSearchMatch(displayText, normalizedSearch)
+    if type(displayText) ~= "string" or displayText == "" then return displayText end
+    if type(normalizedSearch) ~= "string" or normalizedSearch == "" then return displayText end
+    if displayText:find("|", 1, true) then return displayText end
+
+    local parts, charStart, charEnd = {}, {}, {}
+    local byteCount = 0
+    local pos = 1
+    for _, char in ipairs(SplitUTF8Chars(displayText)) do
+        local charLast = pos + #char - 1
+        local mapped = SEARCH_PUNCTUATION_REPLACEMENTS[char] or char
+        if mapped == '"' then mapped = "" end
+        for _ = 1, #mapped do
+            byteCount = byteCount + 1
+            charStart[byteCount], charEnd[byteCount] = pos, charLast
+        end
+        parts[#parts + 1] = mapped
+        pos = charLast + 1
+    end
+
+    local untrimmed = strlower(table.concat(parts))
+    local normalized = strtrim(untrimmed)
+    if normalized == "" or normalized ~= self:NormalizeSearchText(displayText) then return displayText end
+    -- strtrim drops only leading/trailing whitespace, so the trimmed text first
+    -- occurs right after the leading run.
+    local lead = untrimmed:find(normalized, 1, true) - 1
+
+    local matchStart, matchEnd = normalized:find(normalizedSearch, 1, true)
+    if not matchStart then return displayText end
+    local spanStart, spanEnd = charStart[matchStart + lead], charEnd[matchEnd + lead]
+    if not spanStart or not spanEnd or spanEnd < spanStart then return displayText end
+
+    return displayText:sub(1, spanStart - 1)
+        .. self.CONSTANTS.SEARCH_MATCH_HIGHLIGHT
+        .. displayText:sub(spanStart, spanEnd)
+        .. "|r"
+        .. displayText:sub(spanEnd + 1)
+end
+
 function addon.IsValidMapId(mapId)
     return type(mapId) == "number" and mapId > 0
 end
@@ -883,12 +988,57 @@ function addon.IsFrameShown(targetFrame)
     return shown == true
 end
 
+-- ============================================================================
+-- Shared Checkbox (every addon checkbox)
+-- ============================================================================
+
+-- UICheckButtonTemplate keeps its Text label and behaviour; the art is swapped
+-- for Blizzard's newer minimal checkbox, centred where the old box sat at 62% of
+-- the atlas size (picked from an in-game comparison on 2026-12-21).
+local CHECKBOX_ART_SCALE = 0.62
+local CHECKBOX_ART_FALLBACK_SIZE = 30
+local CHECKBOX_LABEL_GAP = 3
+
+local function ApplyCheckboxAtlas(texture, atlas, artScale, blendMode)
+    if not texture then return end
+    texture:SetAtlas(atlas)
+    local info = C_Texture.GetAtlasInfo(atlas)
+    local width = (info and info.width) or CHECKBOX_ART_FALLBACK_SIZE
+    local height = (info and info.height) or CHECKBOX_ART_FALLBACK_SIZE
+    texture:ClearAllPoints()
+    texture:SetPoint("CENTER")
+    texture:SetSize(width * artScale, height * artScale)
+    if blendMode then
+        texture:SetBlendMode(blendMode)
+    end
+end
+
+-- artScale: optional share of the atlas size to draw (default CHECKBOX_ART_SCALE)
+function addon:CreateCheckbox(parent, artScale)
+    artScale = artScale or CHECKBOX_ART_SCALE
+    local check = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    local box = check:GetNormalTexture()
+    ApplyCheckboxAtlas(box, "checkbox-minimal", artScale)
+    ApplyCheckboxAtlas(check:GetPushedTexture(), "checkbox-minimal", artScale)
+    ApplyCheckboxAtlas(check:GetHighlightTexture(), "checkbox-minimal", artScale, "ADD")
+    ApplyCheckboxAtlas(check:GetCheckedTexture(), "checkmark-minimal", artScale)
+    ApplyCheckboxAtlas(check:GetDisabledCheckedTexture(), "checkmark-minimal-disabled", artScale)
+
+    -- The label follows the drawn box, not the frame edge, so it never overlaps it
+    if check.Text and box then
+        check.Text:ClearAllPoints()
+        check.Text:SetPoint("LEFT", box, "RIGHT", CHECKBOX_LABEL_GAP, 0)
+    end
+    return check
+end
+
 -- Creates a text-based action button (same style as Collected/Uncollected filters)
 -- @param parent: Parent frame
 -- @param label: Button text
 -- @param onClick: Function called when button clicked
 -- @param onTooltip: Optional function(btn) to show custom tooltip on hover
--- @return button: The button frame with SetActive(bool), SetEnabled(bool) methods
+-- @return button: The button frame with SetActive(bool), SetEnabled(bool), SetText(text)
+--   and SetFixedSize(width, height) methods
 function addon:CreateActionButton(parent, label, onClick, onTooltip)
     local AB = self.CONSTANTS.ACTION_BUTTON
     local BACKDROP = self.CONSTANTS.TOGGLE_BUTTON_BACKDROP
@@ -941,11 +1091,18 @@ function addon:CreateActionButton(parent, label, onClick, onTooltip)
         UpdateVisuals()
     end
 
-    -- Update button text and resize to fit
+    -- Update button text and resize to fit (unless SetFixedSize pinned the size)
     function btn:SetText(newLabel)
         self.text:SetText(newLabel)
+        if self.hasFixedSize then return end
         local newWidth = math.max(AB.MIN_WIDTH, self.text:GetStringWidth() + AB.PADDING_H)
         self:SetWidth(newWidth)
+    end
+
+    -- Keep a set size, e.g. where a dark button replaces a fixed-size panel button
+    function btn:SetFixedSize(width, height)
+        self.hasFixedSize = true
+        self:SetSize(width, height)
     end
 
     btn:SetScript("OnClick", function(_, mouseButton)
@@ -1189,6 +1346,39 @@ addon.TILE_BACKDROP = {
     insets = { left = 2, right = 2, top = 2, bottom = 2 }
 }
 
+-- Single writer for a grid tile's selection visuals: gold border plus inner
+-- glow when selected, normal border and no glow otherwise. Pass an explicit
+-- boolean on every bind so recycled tiles never keep a stale state.
+-- The applied state is cached on the tile (every writer goes through here), so a
+-- selection change that sweeps all visible tiles only repaints the two that differ.
+function addon:SetTileSelected(tile, selected)
+    local shown = selected and true or false
+    if tile.hcTileSelected == shown then return end
+    tile.hcTileSelected = shown
+    local COLORS = self.CONSTANTS.COLORS
+    tile:SetBackdropBorderColor(unpack(shown and COLORS.GOLD or COLORS.BORDER))
+    if tile.selectionGlow then
+        tile.selectionGlow:SetShown(shown)
+    end
+end
+
+-- Creates the selection glow (hidden): one white rounded inner-glow texture
+-- (Media/TileSelectionGlow.tga, made by tools/render_tile_glow.py) stretched
+-- inside the border and tinted gold. Stretching keeps the band the same share of
+-- the tile at every size, and the baked rounded corners stay smooth.
+local function CreateTileSelectionGlow(tile)
+    local GLOW = addon.CONSTANTS.TILE_SELECTION_GLOW
+    local GOLD = addon.CONSTANTS.COLORS.GOLD
+    local inset = GLOW.INSET
+    local glow = tile:CreateTexture(nil, "OVERLAY", nil, GLOW.SUBLEVEL)
+    glow:SetTexture(GLOW.TEXTURE)
+    glow:SetPoint("TOPLEFT", inset, -inset)
+    glow:SetPoint("BOTTOMRIGHT", -inset, inset)
+    glow:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], GLOW.ALPHA)
+    glow:Hide()
+    tile.selectionGlow = glow
+end
+
 -- Shared tile setup: creates icon, placed count, quantity, and wishlist star
 -- Used by Grid.lua and WishlistFrame.lua to eliminate code duplication
 -- @param tile: The tile frame (BackdropTemplate)
@@ -1202,7 +1392,6 @@ function addon:SetupTileFrame(tile, tileSize, onLeaveCallback)
     tile:EnableMouse(true)
     tile:SetBackdrop(self.TILE_BACKDROP)
     tile:SetBackdropColor(0.06, 0.06, 0.08, 1)
-    tile:SetBackdropBorderColor(unpack(COLORS.BORDER))
 
     -- Icon fills most of tile, leaving room for quantity at bottom
     local insets = self.CONSTANTS.TILE_ICON_INSETS
@@ -1210,6 +1399,10 @@ function addon:SetupTileFrame(tile, tileSize, onLeaveCallback)
     icon:SetPoint("TOPLEFT", insets.LEFT, -insets.TOP)
     icon:SetPoint("BOTTOMRIGHT", -insets.RIGHT, insets.BOTTOM)
     tile.icon = icon
+
+    -- Selection inner glow (hidden until addon:SetTileSelected(tile, true))
+    CreateTileSelectionGlow(tile)
+    self:SetTileSelected(tile, false)
 
     -- ModelScene created lazily on first use (see element initializer)
     -- Most items use 2D icons; only ~10% are model-only
@@ -1439,9 +1632,10 @@ function addon:CreateDevReportPopup()
     closeBtn:SetSize(24, 24)
     closeBtn:SetScript("OnClick", function() popup:Hide() end)
 
-    local scrollFrame = CreateFrame("ScrollFrame", nil, popup, "UIPanelScrollFrameTemplate")
+    -- ScrollFrameTemplate adds Blizzard's MinimalScrollBar 6 units right of the frame
+    local scrollFrame = CreateFrame("ScrollFrame", nil, popup, "ScrollFrameTemplate")
     scrollFrame:SetPoint("TOPLEFT", 12, -36)
-    scrollFrame:SetPoint("BOTTOMRIGHT", -30, 12)
+    scrollFrame:SetPoint("BOTTOMRIGHT", -22, 12)
 
     local editBox = CreateFrame("EditBox", nil, scrollFrame)
     editBox:SetMultiLine(true)
@@ -1812,7 +2006,7 @@ function addon:CreateURLPopup()
     if self.urlPopup then return self.urlPopup end
 
     local popup = CreateFrame("Frame", "HousingCodexURLPopup", UIParent, "BackdropTemplate")
-    popup:SetSize(480, 40)
+    popup:SetSize(480, 54)
     popup:SetFrameStrata("DIALOG")
     popup:SetBackdrop(addon.CONSTANTS.POPUP_BACKDROP)
     popup:SetBackdropColor(0.1, 0.1, 0.1, 0.95)
@@ -1837,8 +2031,32 @@ function addon:CreateURLPopup()
     self:RegisterFontString(editBox, "GameFontHighlight")
     editBox:SetAutoFocus(false)
     editBox:EnableMouse(true)
-    editBox:SetScript("OnEscapePressed", function() popup:Hide() end)
+    local function ClosePopup(self)
+        self:ClearFocus()
+        popup:Hide()
+    end
+    editBox:SetScript("OnEscapePressed", ClosePopup)
+    editBox:SetScript("OnEnterPressed", ClosePopup)
+    -- Keep the whole address selected so Ctrl+C always copies it
+    editBox:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    editBox:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+    -- Typing over the address puts it back
+    editBox:SetScript("OnTextChanged", function(self, userInput)
+        if userInput and popup.url then
+            self:SetText(popup.url)
+            self:HighlightText()
+        end
+    end)
     popup.editBox = editBox
+
+    -- Caption (bottom-left, below the address; clear of the top-right close button)
+    local caption = self:CreateFontString(popup, "OVERLAY", "GameFontNormalSmall")
+    caption:SetPoint("BOTTOMLEFT", 10, 9)
+    caption:SetPoint("RIGHT", -10, 0)
+    caption:SetJustifyH("LEFT")
+    caption:SetWordWrap(false)
+    caption:SetText(self.L["URL_POPUP_HINT"])
+    caption:SetTextColor(unpack(self.CONSTANTS.COLORS.TEXT_TERTIARY))
 
     popup:SetScript("OnShow", function()
         editBox:SetFocus()
@@ -1857,6 +2075,7 @@ function addon:ShowURLPopup(url, anchorButton)
     end
 
     local popup = self:CreateURLPopup()
+    popup.url = url
     popup.editBox:SetText(url)
     popup:ClearAllPoints()
     popup:SetPoint("TOPLEFT", anchorButton, "BOTTOMLEFT", 0, -5)
@@ -1939,7 +2158,9 @@ end
 function addon:SetIcon(texture, icon, iconType)
     if not icon then return end
     if iconType == "atlas" then
-        texture:SetAtlas(icon)
+        -- resetTexCoords: a recycled texture would otherwise keep the last icon's crop
+        -- (Blizzard_ItemButton ItemButtonTemplate.lua does the same)
+        texture:SetAtlas(icon, false, nil, true)
     else
         texture:SetTexture(icon)
     end

@@ -42,7 +42,7 @@ local function CreateBrokerPopup()
 
     -- Checkbox helper
     local function CreatePopupCheckbox(parent, yOffset, label, settingsKey)
-        local check = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+        local check = addon:CreateCheckbox(parent)
         check:SetPoint("TOPLEFT", 12, yOffset)
         check.Text:SetFontObject(addon:GetFontObject("GameFontHighlightSmall"))
         addon:RegisterFontString(check.Text, "GameFontHighlightSmall")

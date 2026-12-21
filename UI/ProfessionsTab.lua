@@ -563,7 +563,8 @@ function ProfessionsTab:SetupCraftRow(frame, elementData)
             frame.icon:SetTexCoord(unpack(ICON_CROP_COORDS))
         end
     else
-        frame.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+        local fallbackIcon = "Interface\\Icons\\INV_Misc_QuestionMark"
+        frame.icon:SetTexture(fallbackIcon)
         frame.icon:SetTexCoord(unpack(ICON_CROP_COORDS))
     end
 
@@ -571,7 +572,10 @@ function ProfessionsTab:SetupCraftRow(frame, elementData)
 
     local textBrightness = isCollected and ROW_TEXT_BRIGHTNESS_COLLECTED or ROW_TEXT_BRIGHTNESS_UNCOLLECTED
     frame.textBrightness = textBrightness
-    local name = addon:ResolveDecorName(craft.decorId, record)
+    -- Search wrappers carry their build's query; plain craft elements mean no search.
+    -- Highlight the raw name before the profession prefix is added.
+    local name = addon:HighlightSearchMatch(addon:ResolveDecorName(craft.decorId, record),
+        elementData.searchGroupKey and elementData.searchText)
     local skillText = BuildSkillText(craft)
     if elementData.searchGroupKey then
         -- Most localized skill lines already name the profession (e.g. Dragon Isles Alchemy).
@@ -654,6 +658,7 @@ function ProfessionsTab:BuildCraftDisplay(visCache)
             if IsCraftVisible(craft, professionName, filter, searchText, visCache) then
                 craftElements[#craftElements + 1] = self.searchGroups and {
                     searchGroupKey = professionName, decorId = craft.decorId, craft = craft,
+                    searchText = searchText,
                 } or craft
             end
         end

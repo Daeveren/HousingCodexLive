@@ -717,6 +717,8 @@ function RenownTab:SetupDecorRows(frame, entries, factionID, vendorsByDecorID, s
         row.requirementMet = requirementMet
         local displayName = addon:ResolveDecorName(decorId, record)
         row.searchMatchIndicator:SetShown(not not DecorNameMatchesSearch(displayName, searchText))
+        -- Highlight the raw name before the requirement suffix is appended.
+        displayName = addon:HighlightSearchMatch(displayName, searchText)
         if requirementText then
             local color = requirementMet and "|cFF66AA66" or "|cFFCC6630"
             displayName = displayName .. "  " .. color .. requirementText .. "|r"

@@ -2,6 +2,25 @@
 
 All notable changes to Housing Codex.
 
+**4.0.0** (2026-12-21)
+
+**Added**
+- NEW feature! Timewalking filter in the Vendors tab Filters menu, browse decor by expansion
+- Report an Issue button in addon settings
+- Search matches are now highlighted in item names
+
+**Changed**
+- Search bars, checkboxes and buttons now use newer, higher resolution graphics
+- Selected items now glow in the Decor tab and Wishlist
+- The selected category in the Decor tab sidebar now has a gold icon
+- Quests and Vendors zone headers now use arrows
+- Wowhead link box now shows copy instructions and closes on Enter
+- Endeavors panel now shows when you are visiting another neighborhood
+- Updated Timewalking decor data
+
+**Fixed**
+- Removing a hovered Wishlist item no longer clears your selection
+
 **3.9.1** (2026-12-20)
 
 **Changed**

@@ -416,7 +416,7 @@ local function CreateFooter(frame, variant)
 
     if variant == "whatsnew" then
         -- Checkbox: "Don't show this again for v1.5.0"
-        local check = CreateFrame("CheckButton", nil, footer, "UICheckButtonTemplate")
+        local check = addon:CreateCheckbox(footer)
         check:SetPoint("LEFT", 12, 0)
         check:SetSize(22, 22)
         check.Text:SetFontObject(addon:GetFontObject("GameFontNormalSmall"))
@@ -427,25 +427,19 @@ local function CreateFooter(frame, variant)
             WhatsNew.checkboxChecked = self:GetChecked()
         end)
 
-        -- "Explore Housing Codex" button (gold tinted)
-        local btn = CreateFrame("Button", nil, footer, "UIPanelButtonTemplate")
-        btn:SetPoint("RIGHT", -14, 0)
-        btn:SetSize(180, 28)
-        btn:SetText(L["WHATSNEW_EXPLORE"])
-        addon:RegisterButtonFont(btn, "GameFontNormal")
-        btn:SetScript("OnClick", function()
+        -- "Explore Housing Codex" button
+        local btn = addon:CreateActionButton(footer, L["WHATSNEW_EXPLORE"], function()
             WhatsNew:OnExploreClick()
         end)
+        btn:SetFixedSize(180, 28)
+        btn:SetPoint("RIGHT", -14, 0)
     else
         -- Welcome variant: "Start Exploring" centered button
-        local btn = CreateFrame("Button", nil, footer, "UIPanelButtonTemplate")
-        btn:SetPoint("CENTER", 0, 0)
-        btn:SetSize(180, 32)
-        btn:SetText(L["WELCOME_START"])
-        addon:RegisterButtonFont(btn, "GameFontNormal")
-        btn:SetScript("OnClick", function()
+        local btn = addon:CreateActionButton(footer, L["WELCOME_START"], function()
             WhatsNew:OnStartExploringClick()
         end)
+        btn:SetFixedSize(180, 32)
+        btn:SetPoint("CENTER", 0, 0)
     end
 
     return footer

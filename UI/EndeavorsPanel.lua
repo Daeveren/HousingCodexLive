@@ -36,7 +36,7 @@ end
 -- Frame references
 local frame = nil
 local titleBar, titleText, xpContainer, endeavorContainer, taskContainer
-local xpBarBg, xpBarFill, xpLevelText, xpValueText, xpPctText
+local xpBarBg, xpBarFill, xpLevelText, xpValueText, xpPctText, xpNoticeText
 local endeavorBarBg, endeavorBarFill, endeavorLabel, endeavorValueText, endeavorPctText
 local taskRows = {}
 local cogwheelBtn
@@ -167,6 +167,10 @@ local function ApplyScale()
     addon:SetFontSize(xpLevelText, S(11))
     addon:SetFontSize(xpValueText, S(10))
     addon:SetFontSize(xpPctText, S(9.5))
+    xpNoticeText:ClearAllPoints()
+    xpNoticeText:SetPoint("LEFT", S(3), 0)
+    xpNoticeText:SetPoint("RIGHT", xpContainer, "RIGHT", -S(6), 0)
+    addon:SetFontSize(xpNoticeText, S(10))
 
     -- Endeavor bar heights + font sizes + anchor offsets
     endeavorContainer:SetHeight(S(CONST.ENDEAVOR_BAR_HEIGHT) + S(4))
@@ -790,7 +794,7 @@ end
 
 local function CreateConfigCheckbox(parent, labelKey, tooltipKey, dbKey, yOffset, xOffset)
     local db = addon.db.endeavors
-    local check = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    local check = addon:CreateCheckbox(parent)
     check:SetPoint("TOPLEFT", xOffset or 8, yOffset)
     check.Text:SetFontObject(addon:GetFontObject("GameFontNormal"))
     addon:RegisterFontString(check.Text, "GameFontNormal")
@@ -913,7 +917,7 @@ local function CreateConfigFrame()
     ---------- General ----------
     yOfs = CreateSectionHeader(cf, "ENDEAVORS_OPT_SECTION_GENERAL", yOfs)
 
-    local enableCheck = CreateFrame("CheckButton", nil, cf, "UICheckButtonTemplate")
+    local enableCheck = addon:CreateCheckbox(cf)
     enableCheck:SetPoint("TOPLEFT", 10, yOfs)
     enableCheck.Text:SetFontObject(addon:GetFontObject("GameFontNormal"))
     addon:RegisterFontString(enableCheck.Text, "GameFontNormal")
@@ -1235,6 +1239,17 @@ local function CreateEndeavorsFrame()
     xpPctText:SetShadowOffset(1, -1)
     addon:SetFontSize(xpPctText, S(9.5))
 
+    -- One-line notice shown in place of the bar while visiting another neighborhood
+    xpNoticeText = addon:CreateFontString(xpContainer, "OVERLAY", "GameFontNormalSmall")
+    xpNoticeText:SetPoint("LEFT", S(3), 0)
+    xpNoticeText:SetPoint("RIGHT", xpContainer, "RIGHT", -S(6), 0)
+    xpNoticeText:SetJustifyH("LEFT")
+    xpNoticeText:SetWordWrap(false)
+    xpNoticeText:SetTextColor(0.6, 0.6, 0.6, 1)
+    xpNoticeText:SetText(L["ENDEAVORS_VISITING"])
+    addon:SetFontSize(xpNoticeText, S(10))
+    xpNoticeText:Hide()
+
     -- Hover-to-show XP text + tooltip, click to open Housing Dashboard
     xpContainer:EnableMouse(true)
     xpContainer:SetScript("OnEnter", function(self)
@@ -1251,7 +1266,9 @@ local function CreateEndeavorsFrame()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         local xpIcon = CreateAtlasMarkup("housing-dashboard-icon-xp", 16, 16)
         GameTooltip:AddLine(xpIcon .. " " .. L["ENDEAVORS_XP_TOOLTIP_TITLE"], 1, 0.82, 0)
-        if data:IsMaxLevel() then
+        if data:IsVisitingOtherNeighborhood() then
+            GameTooltip:AddLine(L["ENDEAVORS_NOT_YOUR_NEIGHBORHOOD"], 0.7, 0.7, 0.7)
+        elseif data:IsMaxLevel() then
             GameTooltip:AddLine(string.format(L["ENDEAVORS_XP_TOOLTIP_LEVEL_MAX"], level), 1, 1, 1)
         else
             GameTooltip:AddLine(string.format(L["ENDEAVORS_XP_TOOLTIP_LEVEL"], level), 1, 1, 1)
@@ -1396,7 +1413,8 @@ function EP:UpdateLayout()
     if not cachedActiveTasks then cachedActiveTasks = addon.EndeavorsData:GetActiveTasks() end
 
     local yOffset = -(ST(CONST.TITLE_BAR_HEIGHT) + S(4))  -- Below title bar + padding
-    local showXP = db.showHouseXP and addon.EndeavorsData:HasHouse()
+    local showXP = db.showHouseXP
+        and (addon.EndeavorsData:HasHouse() or addon.EndeavorsData:IsVisitingOtherNeighborhood())
     local showEndeavor = db.showEndeavorProgress and addon.EndeavorsData:IsInitiativeEnabled()
 
     local barLeftInset = S(28)  -- Space for icon (6 + 22 circle bg)
@@ -1614,6 +1632,18 @@ function EP:UpdateXPBar()
 
     local data = addon.EndeavorsData
     local db = addon.db.endeavors
+
+    -- Visiting another neighborhood: one line of text replaces the bar
+    local visiting = data:IsVisitingOtherNeighborhood()
+    xpNoticeText:SetShown(visiting)
+    xpLevelText:SetShown(not visiting)
+    xpBarBg:SetShown(not visiting)
+    xpBarFill:SetShown(not visiting)
+    if visiting then
+        UpdateBarTexts(xpValueText, xpPctText, false, false, nil, nil)
+        return
+    end
+
     local level = data:GetHouseLevel()
     local isMax = data:IsMaxLevel()
 

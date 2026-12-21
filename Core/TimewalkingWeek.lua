@@ -200,8 +200,28 @@ function TimewalkingWeek:GetRetryDelay()
     return math.max(0, state.retryAt - GetTime())
 end
 
+-- Browsing depends on the seller's event, even when the calendar is unavailable.
+function TimewalkingWeek:GetVendorExpansion(npcId)
+    return VENDOR_EXPANSION[npcId]
+end
+
+function TimewalkingWeek:GetVendorExpansions()
+    local seen, expansions = {}, {}
+    for _, expansion in pairs(VENDOR_EXPANSION) do
+        if not seen[expansion] then
+            seen[expansion] = true
+            expansions[#expansions + 1] = expansion
+        end
+    end
+    local order = addon.CONSTANTS.EXPANSION_ORDER
+    table.sort(expansions, function(a, b)
+        return order["EXPANSION_" .. a] > order["EXPANSION_" .. b]
+    end)
+    return expansions
+end
+
 function TimewalkingWeek:IsTimewalkingVendor(npcId)
-    return npcId ~= nil and VENDOR_EXPANSION[npcId] ~= nil
+    return self:GetVendorExpansion(npcId) ~= nil
 end
 
 -- One colour for the "Timewalking Week Only" label on every surface. Created on first use:
@@ -221,7 +241,7 @@ end
 
 -- True only when the calendar confirms this seller's week is not running
 function TimewalkingWeek:IsVendorOffWeek(npcId)
-    local expansion = npcId and VENDOR_EXPANSION[npcId]
+    local expansion = self:GetVendorExpansion(npcId)
     if not expansion or not state.known then return false end
     return not state.active[expansion]
 end

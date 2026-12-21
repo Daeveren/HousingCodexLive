@@ -15,6 +15,7 @@ local CONST = addon.CONSTANTS.ENDEAVORS
 local state = {
     isInNeighborhood = false,
     hasHouse = false,
+    ownsHouseElsewhere = false,  -- owns a house, but not in this neighborhood
     houseGUID = nil,
     houseLevel = 0,
     houseFavor = 0,
@@ -112,6 +113,7 @@ function EndeavorsData:OnLeaveNeighborhood()
 
     -- Clear transient state but preserve session progress
     state.hasHouse = false
+    state.ownsHouseElsewhere = false
     state.houseGUID = nil
     state.houseLevel = 0
     state.houseFavor = 0
@@ -137,6 +139,7 @@ local function OnHouseListUpdated(houseInfoList)
 
     if not houseInfoList or #houseInfoList == 0 then
         state.hasHouse = false
+        state.ownsHouseElsewhere = false
         state.houseGUID = nil
         addon:FireEvent("ENDEAVORS_HOUSE_LEVEL_UPDATED")
         return
@@ -167,9 +170,12 @@ local function OnHouseListUpdated(houseInfoList)
         return
     end
 
-    -- No house in this neighborhood — treat as unowned
+    -- No house in this neighborhood — treat as unowned here. Only a known
+    -- neighborhood proves the owned houses are elsewhere (retries exhausted
+    -- with a nil GUID leave it unknown).
     if not matchedHouse then
         state.hasHouse = false
+        state.ownsHouseElsewhere = neighborhoodGUID ~= nil
         state.houseGUID = nil
         addon:FireEvent("ENDEAVORS_HOUSE_LEVEL_UPDATED")
         return
@@ -177,6 +183,7 @@ local function OnHouseListUpdated(houseInfoList)
 
     houseListRetryCount = 0
     state.hasHouse = true
+    state.ownsHouseElsewhere = false
 
     if matchedHouse.houseGUID then
         state.houseGUID = matchedHouse.houseGUID
@@ -368,6 +375,11 @@ end
 
 function EndeavorsData:HasHouse()
     return state.hasHouse
+end
+
+-- True when the player owns a house, just not in the neighborhood they are in
+function EndeavorsData:IsVisitingOtherNeighborhood()
+    return state.ownsHouseElsewhere and not state.hasHouse
 end
 
 function EndeavorsData:GetHouseLevel()

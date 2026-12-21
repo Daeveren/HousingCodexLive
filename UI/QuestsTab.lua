@@ -63,13 +63,8 @@ local function InitializeZoneQuestFrame(frame)
     border:Hide()
     frame.selectionBorder = border
 
-    -- Collapse indicator (+/-) for zones, (o) for incomplete quests
-    local indicator = addon:CreateFontString(frame, "OVERLAY", "GameFontNormal")
-    addon:SetFontSize(indicator, 14, "OUTLINE")
-    indicator:SetPoint("LEFT", 8, 0)
-    indicator:SetWidth(20)
-    indicator:SetJustifyH("LEFT")
-    frame.indicator = indicator
+    -- Expand/collapse chevron for zone headers (hidden on quest rows)
+    frame.indicator = addon:CreateExpandChevron(frame)
 
     -- Checkmark icon for completed quests
     local checkIcon = frame:CreateTexture(nil, "OVERLAY")
@@ -152,9 +147,7 @@ local function SetupZoneHeader(self, frame, elementData)
     frame.bg:SetColorTexture(unpack(COLORS.PANEL_NORMAL_ALT))
 
     -- Collapse indicator
-    frame.indicator:SetText(isExpanded and "-" or "+")
-    frame.indicator:SetTextColor(1, 1, 1, 1)
-    frame.indicator:SetPoint("LEFT", 8, 0)
+    addon:SetExpandChevron(frame.indicator, isExpanded)
     frame.indicator:SetShown(not searching)
 
     -- Zone name (pure white) - localize via C_Map when possible
@@ -194,7 +187,7 @@ local function SetupQuestRow(self, frame, elementData)
     ApplyQuestRowState(frame, IsSelectedQuestRow(frame))
 
     -- Completion indicator: checkmark for complete, orange pip for incomplete
-    frame.indicator:Hide()  -- indicator only used for zone +/-
+    frame.indicator:Hide()  -- chevron only used for zone headers
     if isComplete then
         frame.checkIcon:Show()
         frame.incompleteIcon:Hide()
