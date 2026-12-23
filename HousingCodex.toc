@@ -6,7 +6,7 @@
 ## Notes-ruRU: Ищите декор для дома, рассматривайте его в 3D и узнавайте, где его получить.
 ## Notes-zhCN: 查找住宅装饰，查看 3D 预览并了解获取方式。
 ## Author: Daev
-## Version: 4.0.0
+## Version: 4.1.0
 ## SavedVariables: HousingCodexDB
 ## IconTexture: Interface\AddOns\HousingCodex\HC
 ## AddonCompartmentFunc: HousingCodex_OnAddonCompartmentClick
@@ -66,6 +66,7 @@ Core\RenownIndex.lua
 Core\CraftingData.lua
 Core\CraftingIndex.lua
 Core\ProgressIndex.lua
+Core\LimitedEvents.lua
 Core\WhatsNewData.lua
 Core\TreasureHuntData.lua
 Core\Waypoints.lua
@@ -88,6 +89,7 @@ UI\AchievementsTab.lua
 UI\VendorsTab.lua
 UI\VendorMapPins.xml
 UI\VendorMapPins.lua
+UI\DecorHoverPreview.lua
 UI\WorldMapButton.xml
 UI\WorldMapButton.lua
 UI\ZoneOverlay.lua

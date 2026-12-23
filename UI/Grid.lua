@@ -18,6 +18,9 @@ local TOOLBAR_HEIGHT = 32
 local SORT_OPTIONS = {
     { value = CONSTS.SORT_NATIVE_NEWEST },
     { value = CONSTS.SORT_NATIVE_ALPHA },
+    { value = CONSTS.SORT_NATIVE_COLLECTED },
+    { value = CONSTS.SORT_NATIVE_EXPANSION },
+    { value = CONSTS.SORT_NATIVE_BUDGET },
     { value = CONSTS.SORT_CLIENT_SIZE },
     { value = CONSTS.SORT_CLIENT_QUANTITY },
     { value = CONSTS.SORT_CLIENT_PLACED },
@@ -27,6 +30,9 @@ local SORT_OPTIONS = {
 local SORT_LABELS = {
     [CONSTS.SORT_NATIVE_NEWEST] = "SORT_NEWEST",
     [CONSTS.SORT_NATIVE_ALPHA] = "SORT_ALPHABETICAL",
+    [CONSTS.SORT_NATIVE_COLLECTED] = "SORT_COLLECTED",
+    [CONSTS.SORT_NATIVE_EXPANSION] = "SORT_EXPANSION",
+    [CONSTS.SORT_NATIVE_BUDGET] = "SORT_BUDGET",
     [CONSTS.SORT_CLIENT_SIZE] = "SORT_SIZE",
     [CONSTS.SORT_CLIENT_QUANTITY] = "SORT_QUANTITY",
     [CONSTS.SORT_CLIENT_PLACED] = "SORT_PLACED",
@@ -36,6 +42,9 @@ local SORT_LABELS = {
 local SORT_TOOLTIPS = {
     [CONSTS.SORT_NATIVE_NEWEST] = "SORT_NEWEST_TIP",
     [CONSTS.SORT_NATIVE_ALPHA] = "SORT_ALPHABETICAL_TIP",
+    [CONSTS.SORT_NATIVE_COLLECTED] = "SORT_COLLECTED_TIP",
+    [CONSTS.SORT_NATIVE_EXPANSION] = "SORT_EXPANSION_TIP",
+    [CONSTS.SORT_NATIVE_BUDGET] = "SORT_BUDGET_TIP",
     [CONSTS.SORT_CLIENT_SIZE] = "SORT_SIZE_TIP",
     [CONSTS.SORT_CLIENT_QUANTITY] = "SORT_QUANTITY_TIP",
     [CONSTS.SORT_CLIENT_PLACED] = "SORT_PLACED_TIP",
@@ -47,12 +56,6 @@ local CLIENT_SORT_FIELDS = {
     [CONSTS.SORT_CLIENT_QUANTITY] = "totalOwned", -- Most owned first
     [CONSTS.SORT_CLIENT_PLACED] = "numPlaced",   -- Most placed first
 }
-
--- Client-side supplement search is ASCII-tokenized (%w+ in Core/Index.lua). For CJK
--- locales the word index is effectively empty for native-script item names, so the
--- supplement adds no value; gate it off explicitly. Native SetSearchText remains
--- accent-insensitive and locale-aware, so users still get correct search results.
-local IS_CJK_LOCALE = GetLocale() == "zhCN" or GetLocale() == "zhTW" or GetLocale() == "koKR"
 
 -- Camera modification type for tile ModelScene (MAINTAIN keeps zoom/rotation on recycle)
 local CAMERA_MAINTAIN = CONSTS.CAMERA.MODIFICATION_MAINTAIN
@@ -291,21 +294,23 @@ function Grid:CreateSortDropdown(parent)
     -- Setup menu generator
     dropdown:SetupMenu(function(dropdownFrame, rootDescription)
         for _, opt in ipairs(SORT_OPTIONS) do
-            local radio = rootDescription:CreateRadio(
-                GetSortLabel(opt.value),
-                function() return (addon.db and addon.db.browser and addon.db.browser.sortType or 0) == opt.value end,
-                function()
-                    Grid:SetSortType(opt.value)
-                end,
-                opt.value
-            )
+            if addon:IsSortTypeSupported(opt.value) then
+                local radio = rootDescription:CreateRadio(
+                    GetSortLabel(opt.value),
+                    function() return addon:GetSortType() == opt.value end,
+                    function()
+                        Grid:SetSortType(opt.value)
+                    end,
+                    opt.value
+                )
 
-            local tipKey = SORT_TOOLTIPS[opt.value]
-            if tipKey then
-                radio:SetTooltip(function(tooltip, elementDescription)
-                    GameTooltip_SetTitle(tooltip, MenuUtil.GetElementText(elementDescription))
-                    GameTooltip_AddNormalLine(tooltip, addon.L[tipKey])
-                end)
+                local tipKey = SORT_TOOLTIPS[opt.value]
+                if tipKey then
+                    radio:SetTooltip(function(tooltip, elementDescription)
+                        GameTooltip_SetTitle(tooltip, MenuUtil.GetElementText(elementDescription))
+                        GameTooltip_AddNormalLine(tooltip, addon.L[tipKey])
+                    end)
+                end
             end
         end
     end)
@@ -317,7 +322,7 @@ function Grid:CreateSortDropdown(parent)
 end
 
 function Grid:SetSortType(sortType)
-    if not addon.db or not addon.db.browser then return end
+    if not addon.db or not addon.db.browser or not addon:IsSortTypeSupported(sortType) then return end
 
     addon.db.browser.sortType = sortType
 
@@ -339,8 +344,7 @@ end
 function Grid:UpdateSortDropdownText(dropdown)
     if not dropdown then return end
 
-    local sortType = addon.db and addon.db.browser and addon.db.browser.sortType or 0
-    dropdown:SetDefaultText(GetSortLabel(sortType))
+    dropdown:SetDefaultText(GetSortLabel(addon:GetSortType()))
 end
 
 -- Update ownership display on a single tile (used by initializer and targeted ownership updates)
@@ -504,10 +508,7 @@ function Grid:Create(parent)
     self:CreateEmptyState(parent)
 
     -- Apply saved sort type (only native sorts go to catalogSearcher)
-    local savedSortType = addon.db and addon.db.browser and addon.db.browser.sortType
-    if savedSortType and savedSortType < CONSTS.CUSTOM_SORT_THRESHOLD then
-        addon:ApplyNativeSortType(addon.catalogSearcher, savedSortType)
-    end
+    addon:ApplyNativeSortType(addon.catalogSearcher, addon:GetSortType())
 
     addon:Debug("Grid created with tile size: " .. self.tileSize)
 
@@ -749,7 +750,7 @@ function Grid:SetData(recordIDs)
     end
 
     -- Apply post-search filters and build element data
-    local sortType = addon.db and addon.db.browser and addon.db.browser.sortType or 0
+    local sortType = addon:GetSortType()
     local needsSort = sortType >= CONSTS.CUSTOM_SORT_THRESHOLD
 
     local filteredIDs, elements
@@ -897,6 +898,49 @@ function Grid:MergeResults(listA, listB)
     return MergeAugmentedCandidateList(listA, listB)
 end
 
+local function GetSearchText()
+    return addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
+end
+
+-- Supplement native searcher results with client-side text search matches.
+-- MergeResults preserves the native head order and only appends unseen client
+-- hits at the tail. Under native sorts the appended
+-- tail is unsorted relative to the head, but fallbackRecords items have no
+-- valid native position anyway (Blizzard's searcher omits them), so appending
+-- them is strictly additive — the alternative is invisibility.
+-- Client sorts (sortType >= CUSTOM_SORT_THRESHOLD) get a post-merge re-sort in Grid:SetData.
+-- An exact patch version like 12.0.7 matches Added in patch metadata; any other query is
+-- looked up word by word in every text the addon knows for a decor (BuildWordIndex).
+-- '|' separates alternatives, which only the native search understands.
+-- A term with a leading '-' excludes a word. Only the native search can check it against
+-- everything it searches, so no client match may add such a record back.
+-- Added in patch does not matter here: SetData applies that filter to every candidate.
+-- Returns nil when no client-side matching applies.
+local function AddClientMatches(recordIDs, searchText)
+    if not addon.indexesBuilt or not addon.Filters:AreAdvancedFiltersAtDefault(true) then return nil end
+    if string.find(" " .. searchText, "%s%-%S") then return nil end
+    if string.find(searchText, "|", 1, true) then return nil end
+
+    local clientIDs
+    if addon:IsPatchVersionQuery(searchText) then
+        clientIDs = addon:SearchByText(searchText)
+    else
+        -- Two characters are a whole word in Chinese and Korean, whose characters take three bytes
+        local minCharacters = string.find(searchText, "[\224-\244]") and 2 or 3
+        if #addon.SplitUTF8Chars(searchText) < minCharacters then return nil end
+        if not addon.byWordIndexBuilt then
+            addon:BuildWordIndex()
+        end
+        clientIDs = addon:SearchByText(searchText)
+        addon:RetryVendorNames()
+    end
+    return Grid:MergeResults(recordIDs, addon.Filters:FilterBySearcherRules(clientIDs))
+end
+
+-- The searcher's own results on screen and the query they answer, so new client-side
+-- matches can be added without running the search again.
+local shownSearch = nil
+
 addon:RegisterInternalEvent("SEARCH_RESULTS_UPDATED", function(recordIDs)
     -- Skip grid updates when MainFrame is hidden (defer until reopened)
     if not addon.MainFrame or not addon.MainFrame:IsShown() then
@@ -908,35 +952,50 @@ addon:RegisterInternalEvent("SEARCH_RESULTS_UPDATED", function(recordIDs)
 
     Grid:ClearSelection()
 
-    -- Supplement native searcher results with client-side text search matches.
-    -- MergeResults preserves the native head order and only appends unseen client
-    -- hits at the tail. Under native sorts (DateAdded / Alphabetical) the appended
-    -- tail is unsorted relative to the head, but fallbackRecords items have no
-    -- valid native position anyway (Blizzard's searcher omits them), so appending
-    -- them is strictly additive — the alternative is invisibility.
-    -- Client sorts (sortType >= CUSTOM_SORT_THRESHOLD) get a post-merge re-sort in Grid:SetData.
-    -- Allow apostrophes/double-quotes/hyphens through the guard so vendor-name
-    -- searches like `"Len" Splinthoof` or `Maru'sa` still take the word-index
-    -- branch. `BuildWordIndex` tokenizes via `%w+` (Core/Index.lua:75), which
-    -- strips that punctuation during indexing — so the index already contains
-    -- the bare `len`/`splinthoof`/`marusa` tokens; this guard just stopped
-    -- queries containing those characters from reaching SearchByText at all.
-    -- Periods are allowed so exact patch-version searches like 12.0.7 can
-    -- match Added in patch metadata through SearchByText.
-    local searchText = addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
-    if #searchText >= 3 and not string.find(searchText, "[^%w%s'\"%-%.]") and addon.indexesBuilt
-       and addon.Filters:AreAdvancedFiltersAtDefault()
-       and not IS_CJK_LOCALE then
-        if not addon.byWordIndexBuilt then
-            addon:BuildWordIndex()
-        end
-        local clientIDs = addon:SearchByText(searchText)
-        local filteredClientIDs = addon.Filters:FilterBySearcherRules(clientIDs)
-        recordIDs = Grid:MergeResults(recordIDs, filteredClientIDs)
-    end
-
-    Grid:SetData(recordIDs)
+    local searchText = GetSearchText()
+    shownSearch = { recordIDs = recordIDs, text = searchText, generation = addon.searcherGeneration }
+    Grid:SetData(AddClientMatches(recordIDs, searchText) or recordIDs)
 end)
+
+local function HasSameRecords(listA, listB)
+    if #listA ~= #listB then return false end
+    local inA = {}
+    for _, recordID in ipairs(listA) do inA[recordID] = true end
+    for _, recordID in ipairs(listB) do
+        if not inA[recordID] then return false end
+    end
+    return true
+end
+
+-- A localized faction or vendor name can arrive while its search is open. The searcher does
+-- not know these names, so the client-side matches are redone over the shown results. This is
+-- not a new search: the selection and scroll position stay.
+local function AddLateNameMatches()
+    if not shownSearch then return end
+    if not addon.Tabs or addon.Tabs:GetCurrentTab() ~= "DECOR" then return end
+    -- A newer search or a reload brings its own results
+    if addon:IsSearchPending() or shownSearch.text ~= GetSearchText()
+        or shownSearch.generation ~= addon.searcherGeneration then
+        return
+    end
+    -- nil when no client-side matching applies: nothing to add
+    local recordIDs = AddClientMatches(shownSearch.recordIDs, shownSearch.text)
+    if not recordIDs or HasSameRecords(recordIDs, Grid.unfilteredRecordIDs) then return end
+
+    local scrollOffset = Grid.scrollBox and Grid.scrollBox:GetDerivedScrollOffset() or 0
+    Grid:SetData(recordIDs)
+    if scrollOffset > 0 then
+        Grid.scrollBox:ScrollToOffset(scrollOffset, ScrollBoxConstants.NoScrollInterpolation)
+    end
+    if Grid.selectedRecordID and not tContains(Grid.currentRecordIDs, Grid.selectedRecordID) then
+        Grid:ClearSelection()
+    end
+end
+
+addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function(namesChanged)
+    if namesChanged then AddLateNameMatches() end
+end)
+addon:RegisterInternalEvent(addon.Events.VENDOR_NAMES_LOADED, AddLateNameMatches)
 
 addon:RegisterInternalEvent("TAB_CHANGED", function(tabKey)
     if tabKey == "DECOR" then

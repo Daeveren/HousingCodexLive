@@ -63,11 +63,13 @@ end
 -- Special filter checkbox configuration
 -- key: localization key
 -- getter/toggler: HousingCatalogSearcher method names
+-- supported: addon method that tells whether this client has the filter (nil = always)
 local SPECIAL_FILTERS = {
     { key = "FILTER_DYEABLE",            getter = "IsCustomizableOnlyActive",          toggler = "ToggleCustomizableOnly" },
     { key = "FILTER_INDOORS",            getter = "IsAllowedIndoorsActive",            toggler = "ToggleAllowedIndoors" },
     { key = "FILTER_OUTDOORS",           getter = "IsAllowedOutdoorsActive",           toggler = "ToggleAllowedOutdoors" },
     { key = "FILTER_FIRST_ACQUISITION",  getter = "IsFirstAcquisitionBonusOnlyActive", toggler = "ToggleFirstAcquisitionBonusOnly" },
+    { key = "FILTER_BUYABLE",            getter = "IsBuyFromUIOnlyActive",             toggler = "ToggleBuyFromUIOnly", supported = "SupportsBuyableFilter" },
 }
 
 function FilterBar:SetupMenu(rootDescription)
@@ -213,13 +215,15 @@ function FilterBar:SetupMenu(rootDescription)
 
     -- Create checkboxes for special filters (with save on change)
     for _, filter in ipairs(SPECIAL_FILTERS) do
-        local label = L[filter.key]
-        local getter = function() return searcher[filter.getter](searcher) end
-        local toggler = function()
-            searcher[filter.toggler](searcher)
-            addon.Filters:SaveState()
+        if not filter.supported or addon[filter.supported](addon, searcher) then
+            local label = L[filter.key]
+            local getter = function() return searcher[filter.getter](searcher) end
+            local toggler = function()
+                searcher[filter.toggler](searcher)
+                addon.Filters:SaveState()
+            end
+            rootDescription:CreateCheckbox(label, getter, toggler)
         end
-        rootDescription:CreateCheckbox(label, getter, toggler)
     end
 
     -- Add tag group submenus if available
@@ -309,6 +313,7 @@ function FilterBar:ResetToDefault(options)
         searcher:SetAllowedIndoors(true)
         searcher:SetAllowedOutdoors(true)
         searcher:SetFirstAcquisitionBonusOnly(false)
+        if addon:SupportsBuyableFilter(searcher) then searcher:SetBuyFromUIOnly(false) end
 
         -- Reset all tag groups to enabled
         if self.tagGroups then

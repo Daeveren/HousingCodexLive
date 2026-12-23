@@ -12,7 +12,7 @@ Type `/hc` or left-click the Housing Codex minimap button to open the window. Ri
 
 ### Catalog
 
-- **Decor grid.** Browse by category or search by name. With the default filters, searches of three or more characters can also find vendor and faction names or an exact patch such as `12.1.5`. Chinese and Korean clients use Blizzard's search.
+- **Decor grid.** Browse by category or search by name. With the default filters, searches of three or more characters (two in Chinese or Korean) can also find vendor and faction names or an exact patch such as `12.1.5`. Accents are optional.
 - **3D preview.** Select a piece to inspect its model, source, size, dye options, and patch when known.
 - **Filters.** Narrow the grid by ownership, wishlist, promotional stock, vendor currency, patch, tracking availability, indoor or outdoor use, dyes, first-acquisition bonus, or catalog tags. Turn on **Hide Shop Items** to exclude shop decor.
 - **Wishlist and hidden items.** Star an item to save it. Shift-click it in the wishlist to remove it. To hide it from Housing Codex lists, right-click and choose **Hide this item**. Restore it under `/hc settings` › **See Hidden Items**.
@@ -30,7 +30,7 @@ Type `/hc` or left-click the Housing Codex minimap button to open the window. Ri
 
 ### Collection progress
 
-The **Progress** tab breaks down your visible collection by source, expansion, category, and profession. **Most Progressed** takes you to groups you are close to finishing. The sidebar also shows recent decor gains and placement budgets captured at your own plots. The collection history counts learned decor across the account even when you hide items from the dashboard totals.
+The **Progress** tab breaks down your visible collection by source, expansion, category, and profession. **Most Progressed** takes you to groups you are close to finishing. While a holiday or Timewalking week with decor is running, the tab opens with its pieces, how many you have, and when it ends. The sidebar also shows recent decor gains and placement budgets captured at your own plots. The collection history counts learned decor across the account even when you hide items from the dashboard totals.
 
 ### While you play
 

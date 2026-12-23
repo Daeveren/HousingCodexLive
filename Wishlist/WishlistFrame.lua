@@ -514,7 +514,8 @@ end
 function WishlistFrame:BindTile(tile, recordID)
     self:ResetTile(tile)
 
-    local record = addon:GetRecord(recordID)
+    -- ResolveRecord also finds decor missing from the catalog that is not cached
+    local record = addon:ResolveRecord(recordID)
     tile.recordID = recordID
 
     addon:SetupTileDisplay(tile, record, CAMERA_DISCARD)
@@ -1386,7 +1387,7 @@ addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID)
     -- Only update preview details if this record matches (or bulk refresh)
     if WishlistFrame.currentRecordID then
         if recordID ~= nil and recordID ~= WishlistFrame.currentRecordID then return end
-        local record = addon:GetRecord(WishlistFrame.currentRecordID)
+        local record = addon:ResolveRecord(WishlistFrame.currentRecordID)
         if record then
             WishlistFrame:UpdateOwnershipDetails(record)
         end

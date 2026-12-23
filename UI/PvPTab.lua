@@ -28,9 +28,9 @@ PvPTab.tabName = "PvPTab"
 local nameRetryPending = false
 local function RefreshVendorOrder(attempt)
     local pending, changed = addon:RefreshPvPVendorNames()
-    if pending and attempt < #CONSTS.TIMER.PVP_NAME_RETRIES then
+    if pending and attempt < #CONSTS.TIMER.NPC_NAME_RETRIES then
         nameRetryPending = true
-        C_Timer.After(CONSTS.TIMER.PVP_NAME_RETRIES[attempt + 1], function()
+        C_Timer.After(CONSTS.TIMER.NPC_NAME_RETRIES[attempt + 1], function()
             nameRetryPending = false
             if PvPTab:IsShown() and addon.pvpIndexBuilt then
                 RefreshVendorOrder(attempt + 1)
@@ -40,7 +40,7 @@ local function RefreshVendorOrder(attempt)
     if changed and attempt > 0 then
         nameRetryPending = true
         PvPTab:RefreshDisplay()
-        nameRetryPending = pending and attempt < #CONSTS.TIMER.PVP_NAME_RETRIES
+        nameRetryPending = pending and attempt < #CONSTS.TIMER.NPC_NAME_RETRIES
     end
 end
 

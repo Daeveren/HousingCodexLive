@@ -176,12 +176,9 @@ function SearchBox:ApplySearch(text, force)
         end
     end)
 
+    -- Do not save filters here: the DATA_LOADED replay below runs before Filters restores
+    -- them, so a save would overwrite the player's choices. Search text is never saved.
     addon:FireEvent("SEARCH_TEXT_CHANGED", searchText)
-
-    -- Save filter state
-    if addon.Filters then
-        addon.Filters:SaveState()
-    end
 end
 
 function SearchBox:Clear()

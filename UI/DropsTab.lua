@@ -15,6 +15,7 @@ local COLORS = CONSTS.COLORS
 
 local SOURCE_ROW_BASE_HEIGHT = CONSTS.SOURCE_ROW_BASE_HEIGHT
 local DECOR_ROW_HEIGHT = CONSTS.DECOR_ROW_HEIGHT
+local REVEAL_ROWS_ABOVE = 4  -- Rows kept visible above a piece opened from the Progress tab
 
 addon.DropsTab = {}
 local DropsTab = addon.DropsTab
@@ -181,6 +182,38 @@ function DropsTab:GetVisibleSourceElement(sourceData, category, filter, searchTe
         return sourceForFilter
     end
     return nil
+end
+
+-- Select one piece of a listed source and scroll to it. Call it once the category is showing.
+function DropsTab:RevealDecor(category, sourceName, decorId)
+    local function IsTarget(elementData)
+        return elementData.sourceCategory == category and elementData.sourceName == sourceName
+    end
+    local source = self.sourceDataProvider and self.sourceDataProvider:FindElementDataByPredicate(IsTarget)
+    if not source then return end
+
+    self:HandleItemSelection({
+        fromGroup = true, -- never toggles an already selected piece off
+        sourceCategoryKey = category,
+        sourceNameKey = sourceName,
+        decorId = decorId,
+    })
+
+    -- A seasonal source is taller than the panel: aim at the piece, not at the source's top.
+    -- Its header stays in view for the first rows.
+    local offset = 0
+    for i, id in ipairs(source.decorIds or {}) do
+        if id == decorId then
+            offset = math.max(0, i - REVEAL_ROWS_ABOVE) * DECOR_ROW_HEIGHT
+            break
+        end
+    end
+    -- Next frame: a tab created by this same click has no size yet.
+    -- Blizzard subtracts the offset from the row's position, so further down is negative.
+    C_Timer.After(0, function()
+        self.sourceScrollBox:ScrollToElementDataByPredicate(IsTarget, ScrollBoxConstants.AlignBegin, -offset,
+            ScrollBoxConstants.NoScrollInterpolation)
+    end)
 end
 
 --------------------------------------------------------------------------------

@@ -441,8 +441,9 @@ function addon:GetZoneDecorItems(mapID)
         for _, vendorPin in ipairs(mapVendors) do
             local vendor = self.vendorIndex and self.vendorIndex[vendorPin.npcId]
             if vendor and vendor.decorIds and not self:IsOtherFactionVendor(vendorPin.faction) then
+                local mainNpcId = self:GetMainVendorNPCID(vendorPin.npcId)
                 for _, decorId in ipairs(vendor.decorIds) do
-                    AddItem(result.vendors, decorId, vendorPin.npcName, vendorPin.npcId, cityName)
+                    AddItem(result.vendors, decorId, vendorPin.npcName, mainNpcId, cityName)
                 end
             end
         end

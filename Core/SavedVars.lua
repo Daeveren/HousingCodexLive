@@ -102,6 +102,9 @@ local defaults = {
     },
     placementBudgetQuarantine = {},
     collectionHistory = {},
+    limitedEvents = {
+        announced = {},      -- { [event key] = day number of the end last announced in chat }
+    },
     settings = {
         showCollectedIndicator = true,
         useCustomFont = true,
@@ -113,6 +116,7 @@ local defaults = {
         ldbShowTotal = true,        -- Show total catalog item count in broker
         ldbShowPercent = false,     -- Show unique decor collected percentage in broker
         showMinimapButton = true,  -- Show LibDBIcon minimap button
+        announceLimitedEvents = true,  -- One login chat line per holiday or Timewalking week with missing decor
         showVendorDecorIndicators = true,  -- Show decor icons on vendor items
         showVendorOwnedCheckmark = true,   -- Show checkmark on owned decor at vendors
         showContainerDecorIndicators = true,  -- Show decor icons in bags/bank

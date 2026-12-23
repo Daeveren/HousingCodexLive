@@ -94,6 +94,13 @@ local function GetCatalogRowSkipReason(entryType, recordID)
     return "entryType:" .. type(entryType)
 end
 
+-- Only the first failed lookup of a session is reported
+local function ReportLookupError(message)
+    if lookupErrorReported then return end
+    lookupErrorReported = true
+    CallErrorHandler("Catalog lookup failed: " .. message)
+end
+
 -- Protected, so a record the client rejects cannot break the initial build, an ownership
 -- refresh or an on-demand resolve. A raised lookup returns nil plus a message naming the
 -- record; callers that must tell it from a plain miss read the second return (the build counts
@@ -108,10 +115,7 @@ local function GetCatalogEntryInfoByRecordID(entryType, recordID)
     local ok, result = pcall(C_HousingCatalog.GetCatalogEntryInfoByRecordID, entryType, recordID)
     if ok then return result end
     local message = string.format("%s (entryType %d, recordID %d)", tostring(result), entryType, recordID)
-    if not lookupErrorReported then
-        lookupErrorReported = true
-        CallErrorHandler("Catalog lookup failed: " .. message)
-    end
+    ReportLookupError(message)
     return nil, message
 end
 -- Shared with the /hc inspect command in Init.lua.
@@ -124,7 +128,24 @@ local function GetCatalogEntryInfoByItem(itemID)
     if not itemID or IsSecretValue(itemID) then
         return nil
     end
-    return C_HousingCatalog.GetCatalogEntryInfoByItem(itemID)
+    local ok, result = pcall(C_HousingCatalog.GetCatalogEntryInfoByItem, itemID)
+    if ok then return result end
+    local message = string.format("%s (itemID %s)", tostring(result), tostring(itemID))
+    ReportLookupError(message)
+    return nil, message
+end
+
+local function GetDropItemID(recordID)
+    return addon.DropDecorItemIDs and addon.DropDecorItemIDs[recordID]
+end
+
+-- Some hidden drops answer only to their item
+local function GetHiddenDecorInfoByItem(recordID)
+    local info, lookupError = GetCatalogEntryInfoByItem(GetDropItemID(recordID))
+    if info and info.recordID and info.recordID ~= recordID then
+        info = nil
+    end
+    return info, lookupError
 end
 
 -- Calculate total owned from all sources (placed + storage + redeemable).
@@ -148,6 +169,10 @@ local function RefreshRecordOwnership(record, info)
     record.remainingRedeemable = info.remainingRedeemable or 0
     record.totalOwned = CalculateTotalOwned(info)
     record.isCollected = IsInfoCollected(info)
+    if addon.CONSTANTS.IS_PATCH_12_2 then
+        record.firstCollectedAt = nil
+        if record.isCollected then record.firstCollectedAt = info.earliestAcquiredDateTime end
+    end
 end
 
 local function InvalidateFallbackRecordCaches(self)
@@ -601,6 +626,7 @@ function addon:LoadData()
         searcher:SetAllowedIndoors(true)
         searcher:SetAllowedOutdoors(true)
         searcher:SetFirstAcquisitionBonusOnly(false)
+        if addon:SupportsBuyableFilter(searcher) then searcher:SetBuyFromUIOnly(false) end
 
         -- Nil context returns ALL catalog entries (decor, rooms, fixtures, expert items).
         -- BasicDecor mode silently excludes items only available in other editor modes,
@@ -966,24 +992,20 @@ function addon:ResolveRecord(recordID)
         return nil
     end
 
-    local fallbackItemID
-    local info
+    local info, itemLookupError
     if not raisedFallbackLookups[recordID] then
         local lookupError
         info, lookupError = GetCatalogEntryInfoByRecordID(entryType, recordID)
         if lookupError then raisedFallbackLookups[recordID] = true end
     end
     if not info then
-        fallbackItemID = self.DropDecorItemIDs and self.DropDecorItemIDs[recordID]
-        info = GetCatalogEntryInfoByItem(fallbackItemID)
-        if info and info.recordID and info.recordID ~= recordID then
-            info = nil
-        end
+        info, itemLookupError = GetHiddenDecorInfoByItem(recordID)
     end
     if not info then
         -- A raised lookup does not prove the record unresolvable, so it is not negative-cached:
-        -- the lookup is retried after the next DATA_LOADED or bulk ownership refresh.
-        if not raisedFallbackLookups[recordID] then
+        -- the item is tried again on the next request, a raised record lookup after the next
+        -- DATA_LOADED or bulk ownership refresh.
+        if not raisedFallbackLookups[recordID] and not itemLookupError then
             CacheFallbackMiss(self, recordID)
         end
         return nil
@@ -995,7 +1017,7 @@ function addon:ResolveRecord(recordID)
         info.entryType or entryType,
         info,
         { resolveTracking = true })
-    if not record.itemID then record.itemID = fallbackItemID end
+    record.itemID = record.itemID or GetDropItemID(recordID)
 
     if not record.sourceText or record.sourceText == "" then
         local dropSource = self:GetDropSourceText(recordID)
@@ -1256,6 +1278,15 @@ function addon:CancelPendingSearch()
     end
 end
 
+-- True while a search is queued or running. Typed text still waiting out its delay does not
+-- count: when it equals the applied text, no search follows.
+function addon:IsSearchPending()
+    local searcher = self.catalogSearcher
+    return pendingSearchTimer ~= nil
+        or (searcher and searcher:IsSearchInProgress())
+        or false
+end
+
 -- Cancel any pending debounced search and run immediately
 function addon:RunSearchNow(reason)
     self:CancelPendingSearch()
@@ -1328,6 +1359,8 @@ addon:RegisterWoWEvent("HOUSING_STORAGE_ENTRY_UPDATED", function(entryVariantID)
     -- A recovery clears at once: the index patch below brings the count up to date.
     if not isFallback then
         NoteOwnershipLookup(recordID, record, info, lookupError)
+    elseif not info and not lookupError then
+        info = GetHiddenDecorInfoByItem(recordID)
     end
     if not info then
         if lookupError then
@@ -1370,18 +1403,37 @@ end)
 local storageUpdateTimer = nil
 local storageUpdateGeneration = 0
 
+-- Looks a hidden record up again with all its details. The old one stays when the game does
+-- not answer: many are resolved only once, at load, and would drop out of search. A record the
+-- catalog holds by now loses its hidden copy.
+local function RefreshHiddenRecord(recordID)
+    local known = addon.fallbackRecords[recordID]
+    addon.fallbackRecords[recordID] = nil
+    local record = addon:ResolveRecord(recordID)
+    if not record or raisedFallbackLookups[recordID] then
+        addon.fallbackRecords[recordID] = known
+    else
+        record.itemID = record.itemID or known.itemID
+    end
+end
+
 local function ProcessStorageUpdate(generation)
     storageUpdateTimer = nil
     if not addon.dataLoaded or generation ~= storageUpdateGeneration then return end
     addon:CountDebug("ownership", "bulk")
 
-    -- Wipe fallback records so ResolveRecord re-queries with fresh ownership
-    -- Safe: BuildCollectedIndex only iterates decorRecords, fallbackRecords repopulate on demand
-    ResetFallbackRecords(addon)
+    -- Lookups that found nothing may try again
+    ClearFallbackMisses(addon)
     addon.craftingIndexBuilt = false
 
     local records = addon.decorRecords
     local recordID = nil
+    -- A list, because the refresh changes fallbackRecords
+    local hiddenIDs = {}
+    for hiddenID in pairs(addon.fallbackRecords) do
+        hiddenIDs[#hiddenIDs + 1] = hiddenID
+    end
+    local hiddenIndex = 0
 
     local function FinishStorageUpdate()
         if generation ~= storageUpdateGeneration or records ~= addon.decorRecords then return end
@@ -1396,10 +1448,8 @@ local function ProcessStorageUpdate(generation)
             addon:Debug(string.format("Ownership lookups failed for %d decor records; collected count untrusted", staleCount))
         end
 
-        -- ALWAYS: Re-resolve crafting fallback records (hidden-in-catalog recipes).
-        -- The wipe above cleared fallbackRecords; without this rebuild, hidden-only
-        -- crafting items would drop out of main-search word index and GetAllRecordIDs
-        -- until the user opens Professions/Progress.
+        -- ALWAYS: Rebuild the crafting index, which looks up hidden recipes that were
+        -- not found before.
         addon.craftingIndexBuilt = false
         addon:BuildCraftingIndex()
 
@@ -1424,17 +1474,24 @@ local function ProcessStorageUpdate(generation)
         local processed = 0
         while processed < CATALOG_BUILD_BATCH_SIZE do
             local record
-            recordID, record = next(records, recordID)
-            if recordID == nil then
-                FinishStorageUpdate()
-                return
+            if hiddenIndex == 0 then
+                recordID, record = next(records, recordID)
             end
-
-            -- Use per-record entryType so both Decor (1) and Room (2) records refresh correctly.
-            local info, lookupError = GetCatalogEntryInfoByRecordID(record.entryType, record.recordID)
-            NoteOwnershipLookup(recordID, record, info, lookupError, true)
-            if info then
-                RefreshRecordOwnership(record, info)
+            if recordID ~= nil then
+                -- Use per-record entryType so both Decor (1) and Room (2) records refresh correctly.
+                local info, lookupError = GetCatalogEntryInfoByRecordID(record.entryType, record.recordID)
+                NoteOwnershipLookup(recordID, record, info, lookupError, true)
+                if info then
+                    RefreshRecordOwnership(record, info)
+                end
+            else
+                hiddenIndex = hiddenIndex + 1
+                local hiddenID = hiddenIDs[hiddenIndex]
+                if not hiddenID then
+                    FinishStorageUpdate()
+                    return
+                end
+                RefreshHiddenRecord(hiddenID)
             end
             processed = processed + 1
         end

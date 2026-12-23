@@ -48,6 +48,7 @@ L["FILTER_INDOORS"] = "В помещении"
 L["FILTER_OUTDOORS"] = "На улице"
 L["FILTER_DYEABLE"] = "Можно перекрасить"
 L["FILTER_FIRST_ACQUISITION"] = "Бонус за первое получение"
+L["FILTER_BUYABLE"] = "Можно купить ещё один экземпляр" -- 12.2 only: hidden on earlier clients
 L["FILTER_WISHLIST_ONLY"] = "Только из списка желаемого"
 L["FILTER_PROMO_ONLY"] = "Только промо"
 L["FILTER_HIDE_SHOP_ITEMS"] = "Скрыть предметы из магазина"
@@ -79,6 +80,13 @@ L["SORT_ALPHABETICAL_TIP"] = "По алфавиту (А–Я)"
 L["SORT_SIZE_TIP"] = "По размеру (от огромных к крошечным)"
 L["SORT_QUANTITY_TIP"] = "Сначала предметы, которых у вас больше всего"
 L["SORT_PLACED_TIP"] = "Сначала предметы, которых в доме размещено больше всего"
+-- 12.2 only: hidden on earlier clients (addon:IsSortTypeSupported)
+L["SORT_COLLECTED"] = "Получено"
+L["SORT_EXPANSION"] = "Дополнение"
+L["SORT_BUDGET"] = "Бюджет"
+L["SORT_COLLECTED_TIP"] = "По дате получения декора"
+L["SORT_EXPANSION_TIP"] = "По дополнению, к которому относится декор"
+L["SORT_BUDGET_TIP"] = "По расходу бюджета на размещение"
 
 --------------------------------------------------------------------------------
 -- Result Count & Empty State
@@ -106,6 +114,7 @@ L["DETAILS_NO_SELECTION"] = "Выберите предмет"
 L["DETAILS_OWNED"] = "В наличии: %d"
 L["DETAILS_PLACED"] = "Размещено: %d"
 L["DETAILS_NOT_OWNED"] = "Нет в наличии"
+L["DETAILS_COLLECTED"] = "Получено" -- 12.2 only: hidden on earlier clients
 L["DETAILS_SIZE"] = "Размер:"
 L["DETAILS_PLACE"] = "Размещение:"
 L["DETAILS_ADDED_PATCH"] = "Добавлено в обновлении:"
@@ -190,6 +199,8 @@ L["OPTIONS_SHOW_COLLECTED"] = "Показывать количество на з
 L["OPTIONS_SHOW_COLLECTED_TOOLTIP"] = "Показывать на значках предметов, сколько у вас экземпляров и сколько из них размещено."
 L["OPTIONS_SHOW_MINIMAP"] = "Кнопка у миникарты"
 L["OPTIONS_SHOW_MINIMAP_TOOLTIP"] = "Отображать кнопку Housing Codex у миникарты"
+L["OPTIONS_ANNOUNCE_LIMITED_EVENTS"] = "Временный декор в чате"
+L["OPTIONS_ANNOUNCE_LIMITED_EVENTS_TOOLTIP"] = "Выводить одну строку в чат при входе в игру, если идет праздник или неделя путешествий во времени и у вас собран не весь декор. О каждом событии сообщается один раз."
 L["OPTIONS_VENDOR_INDICATORS"] = "Помечать декор у торговцев"
 L["OPTIONS_VENDOR_INDICATORS_TOOLTIP"] = "Отмечать значком Housing Codex предметы декора в окне торговца."
 L["OPTIONS_VENDOR_OWNED_CHECKMARK"] = "Отмечать собранный декор галочкой"
@@ -561,6 +572,14 @@ L["PROGRESS_HISTORY_TOOLTIP_NO_SNAPSHOT"] = "За этот день нет да�
 L["PROGRESS_HISTORY_TOOLTIP_HINT"] = "Обновляется при изменении количества собранных предметов декора."
 L["PROGRESS_ACHIEVEMENT_CATEGORIES"] = "Категории достижений"
 L["PROGRESS_DROP_CATEGORIES"] = "Категории добычи"
+L["LIMITED_EVENTS_HEADER"] = "Временный декор"
+L["LIMITED_EVENT_ENDS_TODAY"] = "закончится сегодня"
+L["LIMITED_EVENT_ENDS_TOMORROW"] = "закончится завтра"
+L["LIMITED_EVENT_ENDS_DAYS"] = "закончится через %d |4день:дня:дней;"
+L["LIMITED_EVENT_TIMEWALKING"] = "Путешествия во времени: %s"
+L["LIMITED_EVENT_CHAT"] = "%s %s. Не хватает предметов: %d из %d."
+L["LIMITED_EVENT_CLICK_OPEN"] = "ЛКМ: показать, где получить"
+L["LIMITED_EVENT_CLICK_MENU"] = "ПКМ: другие действия"
 --------------------------------------------------------------------------------
 -- Zone Overlay (World Map)
 --------------------------------------------------------------------------------

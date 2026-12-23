@@ -52,26 +52,6 @@ RenownTab.selectedDecorId = nil
 RenownTab.toolbarLayout = nil
 RenownTab.filterContainer = nil
 
-local standingEventsRegistered = false
-
-local function HandleStandingUpdate(majorFactionID)
-    wipe(addon.renownStandingCache)
-    if majorFactionID then
-        addon:RefreshFactionLocalizedLabel(majorFactionID)
-    end
-    if RenownTab:IsShown() then
-        RenownTab:RefreshDisplay()
-    end
-end
-
-local function OnStandingChanged()
-    HandleStandingUpdate()
-end
-
-local function OnMajorFactionChanged(majorFactionID)
-    HandleStandingUpdate(majorFactionID)
-end
-
 --------------------------------------------------------------------------------
 -- Main Frame
 --------------------------------------------------------------------------------
@@ -106,9 +86,6 @@ function RenownTab:Show()
 
     -- Skip saved-state restore when navigating from Progress (NavigateFromProgress sets its own state)
     if not self.pendingNavigation then
-        -- Wipe standing cache so reopening after hidden-period rep changes shows fresh data
-        wipe(addon.renownStandingCache)
-
         local saved = GetRenownDB()
         if saved then
             self.selectedExpansion = saved.selectedExpansion
@@ -117,7 +94,6 @@ function RenownTab:Show()
     end
     self.pendingNavigation = nil
 
-    self:RegisterStandingEvents()
     self:UpdateEmptyStates()
 end
 
@@ -125,7 +101,6 @@ function RenownTab:Hide()
     if self.frame then
         self.frame:Hide()
     end
-    self:UnregisterStandingEvents()
 end
 
 function RenownTab:IsShown()
@@ -145,26 +120,6 @@ function RenownTab:NavigateFromProgress(expansionKey, filter)
     if expansionKey then
         self:SelectExpansion(expansionKey)
     end
-end
-
---------------------------------------------------------------------------------
--- Standing Event Registration (Show/Hide pattern per Blizzard)
---------------------------------------------------------------------------------
-
-function RenownTab:RegisterStandingEvents()
-    if standingEventsRegistered then return end
-    standingEventsRegistered = true
-    addon:RegisterWoWEvent("UPDATE_FACTION", OnStandingChanged)
-    addon:RegisterWoWEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", OnMajorFactionChanged)
-    addon:RegisterWoWEvent("MAJOR_FACTION_UNLOCKED", OnMajorFactionChanged)
-end
-
-function RenownTab:UnregisterStandingEvents()
-    if not standingEventsRegistered then return end
-    addon:UnregisterWoWEvent("UPDATE_FACTION", OnStandingChanged)
-    addon:UnregisterWoWEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", OnMajorFactionChanged)
-    addon:UnregisterWoWEvent("MAJOR_FACTION_UNLOCKED", OnMajorFactionChanged)
-    standingEventsRegistered = false
 end
 
 --------------------------------------------------------------------------------
@@ -419,6 +374,9 @@ local function DecorRowOnEnter(row)
             string.format(addon.L["RENOWN_REQUIRED"], row.requiredStandingText),
             color[1], color[2], color[3])
     end
+    if row.unmetFactionText then
+        GameTooltip:AddLine(row.unmetFactionText, 0.8, 0.4, 0.2)
+    end
     if row.vendors then
         for _, vendor in ipairs(row.vendors) do
             local name = addon:GetLocalizedNPCName(vendor.npcId, vendor.name)
@@ -504,14 +462,11 @@ function RenownTab:SetupFactionCard(frame, elementData)
     addon:SetFontSize(frame.progressCount, 11, "")
 
     -- Check if this is an opposing-faction faction the player can never progress
-    local playerFaction = UnitFactionGroup("player")
-    local isOpposingFaction = factionData.factionSide
-        and factionData.factionSide ~= playerFaction
+    local unmetFactionText = addon:GetUnmetFactionSideText(factionData.factionSide)
 
     -- Standing line
-    if isOpposingFaction then
-        local key = factionData.factionSide == "Horde" and "RENOWN_NEEDS_HORDE" or "RENOWN_NEEDS_ALLIANCE"
-        frame.standingLabel:SetText(L[key])
+    if unmetFactionText then
+        frame.standingLabel:SetText(unmetFactionText)
         frame.standingLabel:SetTextColor(unpack(COLORS.WARNING_ORANGE))
     elseif hasMet then
         frame.standingLabel:SetText(L["RENOWN_REP_MET"])
@@ -708,13 +663,14 @@ function RenownTab:SetupDecorRows(frame, entries, factionID, vendorsByDecorID, s
         local requirementMet = requirementText == nil or row.isCollected
         if itemReqStanding and not row.isCollected then
             requirementMet = addon:HasMetItemStandingRequirement(
-                factionID, itemReqStanding, itemReqRankLevel)
+                factionID, itemReqStanding, itemReqRankLevel, entry.factionSide)
         end
 
         local textBrightness = row.isCollected and 0.4 or 0.7
         row.textBrightness = textBrightness
         row.requiredStandingText = requirementText
         row.requirementMet = requirementMet
+        row.unmetFactionText = not row.isCollected and addon:GetUnmetFactionSideText(entry.factionSide) or nil
         local displayName = addon:ResolveDecorName(decorId, record)
         row.searchMatchIndicator:SetShown(not not DecorNameMatchesSearch(displayName, searchText))
         -- Highlight the raw name before the requirement suffix is appended.
@@ -746,15 +702,6 @@ local function FactionMatchesSearch(factionData, searchText)
     -- live standing data, e.g. Midnight factions the player hasn't unlocked).
     if factionData.localizedLabel and factionData.localizedLabel ~= factionData.label
         and addon:NormalizeSearchText(factionData.localizedLabel):find(searchText, 1, true) then
-        return true
-    end
-
-    -- Localized faction name from standing cache
-    local standing = addon.renownStandingCache[factionData.factionID]
-    if standing and standing.factionName
-        and standing.factionName ~= factionData.label
-        and standing.factionName ~= factionData.localizedLabel
-        and addon:NormalizeSearchText(standing.factionName):find(searchText, 1, true) then
         return true
     end
 
@@ -819,6 +766,7 @@ local function GetVisibleDecorEntries(resolvedDecorEntries, filter, searchText)
                     decorId = decorId,
                     requiredStanding = entry.requiredStanding,
                     requiredRankLevel = entry.requiredRankLevel,
+                    factionSide = entry.factionSide,
                 })
             end
         end
@@ -983,6 +931,12 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
 end)
 
 RenownTab:RegisterOwnershipRefresh(function() RenownTab:RefreshDisplay() end)
+
+addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function()
+    if RenownTab:IsShown() then
+        RenownTab:RefreshDisplay()
+    end
+end)
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
     if RenownTab:IsShown() then

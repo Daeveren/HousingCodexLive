@@ -13,6 +13,9 @@
     hidden during its week until HOLIDAY_EXPANSION is updated. A today/yesterday row with
     an unknown ID but the same title as a known Timewalking row switches the module to
     "unknown" (all pins shown) to soften that case.
+
+    ReadTodayHolidays() hands today's holiday rows to Core/LimitedEvents.lua, so all calendar
+    access stays in this file. It keeps no state and never changes what the pins show.
 ]]
 
 local _, addon = ...
@@ -25,6 +28,7 @@ local UNKNOWN_RETRY_SECONDS = 60
 -- Blizzard's calendar only ever reads month offsets -1..1 from the month it last viewed
 local MAX_MONTH_OFFSET = 1
 local HOLIDAY_CALENDAR_TYPE = "HOLIDAY"
+local TIME_FIELDS = { "year", "month", "monthDay", "hour", "minute" }
 
 -- Timewalking decor seller -> expansion. Each spawns only during its expansion's week
 -- (in-game check 2026-12-06: Bobadormu and Kiatke absent from Stormwind in the BfA week).
@@ -75,8 +79,8 @@ local function IsChatLockdown()
     return C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() == true
 end
 
--- Returns ok, eventID, title, missing for a holiday row; ok=false means the row is secret or
--- inaccessible, ok=true with a nil eventID means no holiday row, and missing=true means the
+-- Returns ok, eventID, title, missing, event for a holiday row; ok=false means the row is secret
+-- or inaccessible, ok=true with a nil eventID means no holiday row, and missing=true means the
 -- counted row came back empty (GetDayEvent may return nothing)
 local function ReadHolidayRow(monthOffset, day, index)
     local event = C_Calendar.GetDayEvent(monthOffset, day, index)
@@ -85,7 +89,7 @@ local function ReadHolidayRow(monthOffset, day, index)
     local calendarType, eventID, title = event.calendarType, event.eventID, event.title
     if IsSecret(calendarType) or IsSecret(eventID) or IsSecret(title) then return false end
     if calendarType ~= HOLIDAY_CALENDAR_TYPE then return true end
-    return true, eventID, title
+    return true, eventID, title, nil, event
 end
 
 -- Reads every holiday row of one calendar day; isRecent marks today and yesterday
@@ -119,15 +123,22 @@ local function GetMonthInfo(monthOffset)
     return info
 end
 
+-- Month offsets are relative to the month Blizzard's calendar last showed; nil when today's
+-- month is out of reach from there
+local function GetTodayOffset(now, viewed)
+    local todayOffset = (now.year - viewed.year) * 12 + (now.month - viewed.month)
+    if todayOffset < -MAX_MONTH_OFFSET or todayOffset > MAX_MONTH_OFFSET then return nil end
+    return todayOffset
+end
+
 -- Returns known, active; known == nil means the calendar could not be read right now
 local function ScanCalendar(now)
     if IsChatLockdown() then return nil end
     local viewed = GetMonthInfo(0)
     if not viewed then return nil end
 
-    -- Month offsets are relative to the month Blizzard's calendar last showed
-    local todayOffset = (now.year - viewed.year) * 12 + (now.month - viewed.month)
-    if todayOffset < -MAX_MONTH_OFFSET or todayOffset > MAX_MONTH_OFFSET then return nil end
+    local todayOffset = GetTodayOffset(now, viewed)
+    if not todayOffset then return nil end
 
     local today = now.monthDay
     local scan = { seen = false, active = {}, timewalkingTitles = {}, recentUnknownTitles = {} }
@@ -198,6 +209,92 @@ function TimewalkingWeek:GetRetryDelay()
     if not C_Calendar or not C_DateAndTime then return nil end
     if state.dayKey ~= nil or state.retryAt == 0 then return nil end
     return math.max(0, state.retryAt - GetTime())
+end
+
+-- Copies a calendar time, or nil unless every field can be read
+local function CopyTime(source)
+    if not CanReadTable(source) then return nil end
+    local copy = {}
+    for _, field in ipairs(TIME_FIELDS) do
+        local value = source[field]
+        if IsSecret(value) or type(value) ~= "number" then return nil end
+        copy[field] = value
+    end
+    return copy
+end
+
+-- The end an event's row on the day after today gives, or nil
+local function ReadEndFromTomorrow(todayOffset, today, eventID)
+    local month = GetMonthInfo(todayOffset)
+    if not month then return nil end
+    local monthOffset, day = todayOffset, today + 1
+    if day > month.numDays then
+        monthOffset, day = todayOffset + 1, 1
+        if monthOffset > MAX_MONTH_OFFSET then return nil end
+    end
+    local count = C_Calendar.GetNumDayEvents(monthOffset, day)
+    if type(count) ~= "number" or IsSecret(count) then return nil end
+    for index = 1, count do
+        local ok, rowEventID, _, _, event = ReadHolidayRow(monthOffset, day, index)
+        if ok and rowEventID == eventID then return CopyTime(event.endTime) end
+    end
+    return nil
+end
+
+local function IsSameDate(a, b)
+    return a.monthDay == b.monthDay and a.month == b.month and a.year == b.year
+end
+
+-- Today's holiday rows, read fresh on every call. Returns now, rows, partial:
+--   now     = current calendar time, nil when the clock itself cannot be read
+--   rows    = { { eventID, title, expansion, startTime, endTime }, ... }, nil when the calendar
+--             cannot be read; expansion is set for Timewalking weeks, and a time is nil when unreadable
+--   partial = true when a counted row could not be read, so a missing event proves nothing
+-- An event stays on the calendar all day on its last day: compare now with its times.
+function TimewalkingWeek:ReadTodayHolidays()
+    if not C_Calendar or not C_DateAndTime then return nil end
+    local now = CopyTime(C_DateAndTime.GetCurrentCalendarTime())
+    if not now then return nil end
+    if IsChatLockdown() then return now end
+
+    local viewed = GetMonthInfo(0)
+    local todayOffset = viewed and GetTodayOffset(now, viewed)
+    if not todayOffset then return now end
+    local count = C_Calendar.GetNumDayEvents(todayOffset, now.monthDay)
+    if type(count) ~= "number" or IsSecret(count) then return now end
+
+    local rows, partial = {}, false
+    for index = 1, count do
+        local ok, eventID, title, missing, event = ReadHolidayRow(todayOffset, now.monthDay, index)
+        if not ok or missing then
+            partial = true
+        elseif eventID then
+            local startTime, endTime = CopyTime(event.startTime), CopyTime(event.endTime)
+            -- Blizzard never reads the end time of a first-day row, so an end on the start day may
+            -- only be that row's own: a row tomorrow then has the end of the whole event
+            if startTime and endTime and IsSameDate(startTime, endTime) then
+                endTime = ReadEndFromTomorrow(todayOffset, now.monthDay, eventID) or endTime
+            end
+            rows[#rows + 1] = {
+                eventID = eventID,
+                title = type(title) == "string" and title or nil,
+                expansion = HOLIDAY_EXPANSION[eventID],
+                startTime = startTime,
+                endTime = endTime,
+            }
+        end
+    end
+    return now, rows, partial
+end
+
+-- NPC IDs of one expansion's Timewalking sellers, in a fixed order
+function TimewalkingWeek:GetExpansionVendors(expansion)
+    local npcIds = {}
+    for npcId, vendorExpansion in pairs(VENDOR_EXPANSION) do
+        if vendorExpansion == expansion then npcIds[#npcIds + 1] = npcId end
+    end
+    table.sort(npcIds)
+    return npcIds
 end
 
 -- Browsing depends on the seller's event, even when the calendar is unavailable.

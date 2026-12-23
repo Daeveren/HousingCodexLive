@@ -22,6 +22,12 @@ local BUDGET_ROW_SPACING = 32
 local HOUSE_HEADER_ROW_SPACING = 24
 local HOUSE_PLOT_SECTION_GAP = 10
 local SIDEBAR_HISTORY_BOTTOM_GAP = 6
+local EVENT_BLOCK_PADDING = 8
+local EVENT_BLOCK_GAP = 6
+local EVENT_TILE_SIZE = 36
+local EVENT_TILE_GAP = 4
+local EVENT_TILE_TOP = ROW_HEIGHT + 6
+local EVENT_TILE_LINES = 2
 
 local SOURCE_LABEL_KEYS = {
     QUESTS       = "PROGRESS_SOURCE_QUESTS",
@@ -57,6 +63,7 @@ ProgressTab.renownExpRows = {}
 ProgressTab.pvpCategoryRows = {}
 ProgressTab.achievementCatRows = {}
 ProgressTab.dropCatRows = {}
+ProgressTab.limitedEventBlocks = {}
 
 local function GetSafeCursorY()
     local _, cursorY = GetCursorPosition()
@@ -126,6 +133,14 @@ function ProgressTab:Create(parent)
 
     self:CreateScrollFrame(frame)
     self:CreateSidebarPanel(frame)
+
+    -- Entering the tab or reopening the window starts at a running event; ordinary
+    -- refreshes while it is open keep the scroll position
+    frame:SetScript("OnShow", function()
+        if #addon.LimitedEvents:GetRunning() > 0 then
+            self.scrollFrame:SetVerticalScroll(0)
+        end
+    end)
 
     addon:Debug("ProgressTab created")
 end
@@ -494,6 +509,7 @@ function ProgressTab:ClearDashboard()
         self.achievementCatRows,
         self.dropCatRows,
         self.almostThereRows,
+        self.limitedEventBlocks,
     }
     for _, pool in ipairs(pools) do
         for _, frame in ipairs(pool) do
@@ -507,6 +523,7 @@ function ProgressTab:ClearDashboard()
 
     local headers = {
         "loadingMsg",
+        "limitedEventsHeader",
         "sourceHeader",
         "professionsHeader",
         "vendorExpHeader",
@@ -542,8 +559,10 @@ function ProgressTab:BuildDashboard(preserveScroll)
 
     local columnWidth = math.floor((contentWidth - COLUMN_GAP) / 2)
 
-    -- Left column: By Source + Most Progressed + Quest/PvP/Achievement categories
-    local leftY = self:BuildSourceSection(0, columnWidth, 0)
+    -- Left column: Limited-Time Decor while an event runs + By Source + Most Progressed
+    -- + Quest/PvP/Achievement categories
+    local leftY = self:BuildLimitedEventsSection(0, columnWidth)
+    leftY = self:BuildSourceSection(leftY, columnWidth, 0)
     leftY = leftY - SECTION_PADDING
     leftY = self:BuildAlmostThereSection(leftY, columnWidth, 0)
     local function AddSection(y, x, key, headerLabel, data, pool)
@@ -1494,6 +1513,13 @@ function ProgressTab:GetOrCreateProgressRow(pool, index)
     return row
 end
 
+local function GetProgressText(owned, total, percent)
+    if percent == 100 then
+        return string.format("%d/%d  |TInterface\\RaidFrame\\ReadyCheck-Ready:14|t", owned, total)
+    end
+    return string.format("%d/%d  %.0f%%", owned, total, owned < total and math.min(percent, 99) or percent)
+end
+
 function ProgressTab:SetupProgressRow(row, data, yOffset, rowWidth, onClick, xOffset)
     local L = addon.L
     xOffset = xOffset or 0
@@ -1511,14 +1537,7 @@ function ProgressTab:SetupProgressRow(row, data, yOffset, rowWidth, onClick, xOf
     row.label:SetText(displayLabel)
     row.label:SetTextColor(unpack(COLORS.TEXT_SECONDARY))
 
-    local pctText
-    if data.percent == 100 then
-        pctText = string.format("%d/%d  |TInterface\\RaidFrame\\ReadyCheck-Ready:14|t", data.owned, data.total)
-    else
-        local displayedPercent = data.owned < data.total and math.min(data.percent, 99) or data.percent
-        pctText = string.format("%d/%d  %.0f%%", data.owned, data.total, displayedPercent)
-    end
-    row.progressText:SetText(pctText)
+    row.progressText:SetText(GetProgressText(data.owned, data.total, data.percent))
     local progressColor = self:GetProgressColor(data.percent)
     row.progressText:SetTextColor(unpack(progressColor))
 
@@ -1535,6 +1554,283 @@ function ProgressTab:SetupProgressRow(row, data, yOffset, rowWidth, onClick, xOf
         row:SetScript("OnLeave", nil)
     end
     row:Show()
+end
+
+--------------------------------------------------------------------------------
+-- Limited-Time Events Section (top of the left column)
+--------------------------------------------------------------------------------
+
+local function GetEventDecorIcon(decorId)
+    local record = addon:ResolveRecord(decorId)
+    if record and record.icon then return record.icon, record.iconType end
+    return addon:ResolveDecorIcon(decorId)
+end
+
+-- The model popout under the hovered icon; outside the scroll frame, which would crop it
+local eventPreview = nil
+
+local function ShowEventPreview(tile)
+    if not eventPreview then
+        eventPreview = addon:CreateDecorHoverPreview(UIParent, "DIALOG", CONSTS.HOVER_PREVIEW_SIZE)
+        eventPreview:SetClampedToScreen(true)
+    end
+    eventPreview.owner = tile
+    eventPreview:ClearAllPoints()
+    -- Below the whole block, so it does not cover the second line of icons
+    eventPreview:SetPoint("TOPLEFT", tile:GetParent(), "BOTTOMLEFT", tile.xOffset, -4)
+    eventPreview:ShowRecord(addon:ResolveRecord(tile.decorId))
+end
+
+local function HideEventTileHover(tile)
+    tile.edge:SetColorTexture(unpack(COLORS.BORDER))
+    if eventPreview and eventPreview.owner == tile then
+        eventPreview.owner = nil
+        eventPreview:Hide()
+    end
+    if GameTooltip:IsOwned(tile) then GameTooltip:Hide() end
+end
+
+-- Same layout as the zone map's hover, with the decor name on top because the icon has no label
+local function ShowEventTooltip(tile, event)
+    local L = addon.L
+    addon:AnchorTooltipToCursor(tile)
+    -- Read now: the row can be a moment behind a piece just collected. No record, no claim.
+    local record = addon:ResolveRecord(tile.decorId)
+    GameTooltip:SetText(addon:ResolveDecorName(tile.decorId, record), 1, 1, 1)
+    if record and record.isCollected then
+        GameTooltip:AddLine(L["FILTER_COLLECTED"], 0.4, 0.9, 0.4)
+    elseif record then
+        GameTooltip:AddLine(L["FILTER_NOT_COLLECTED"], 0.7, 0.7, 0.7)
+    end
+    local npcId, npcName = addon.LimitedEvents:GetSeller(event, tile.decorId)
+    if npcId then
+        GameTooltip:AddLine(addon:GetLocalizedNPCName(npcId, npcName), 0, 0.8, 0)
+        GameTooltip:AddLine(L["ZONE_OVERLAY_SOURCE_VENDOR"], 0.67, 0.67, 0.67)
+    elseif event.sourceName then
+        GameTooltip:AddLine(addon:GetLocalizedSourceName(event.sourceName), 0.67, 0.67, 0.67)
+    end
+    GameTooltip_AddBlankLineToTooltip(GameTooltip)
+    GameTooltip_AddInstructionLine(GameTooltip, L["LIMITED_EVENT_CLICK_OPEN"])
+    if record then GameTooltip_AddInstructionLine(GameTooltip, L["LIMITED_EVENT_CLICK_MENU"]) end
+    GameTooltip:Show()
+end
+
+local function CreateLimitedEventTile(block)
+    local tile = CreateFrame("Button", nil, block)
+    tile:SetSize(EVENT_TILE_SIZE, EVENT_TILE_SIZE)
+    tile:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+    -- A one-pixel frame: the edge colour shows around the darker fill
+    local edge = tile:CreateTexture(nil, "BACKGROUND")
+    edge:SetAllPoints()
+    edge:SetColorTexture(unpack(COLORS.BORDER))
+    tile.edge = edge
+    local fill = tile:CreateTexture(nil, "BORDER")
+    fill:SetPoint("TOPLEFT", 1, -1)
+    fill:SetPoint("BOTTOMRIGHT", -1, 1)
+    fill:SetColorTexture(0.05, 0.05, 0.07, 1)
+
+    local icon = tile:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", 2, -2)
+    icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    tile.icon = icon
+
+    local checkIcon = tile:CreateTexture(nil, "OVERLAY")
+    checkIcon:SetSize(12, 12)
+    checkIcon:SetPoint("BOTTOMRIGHT", -2, 2)
+    checkIcon:SetAtlas("common-icon-checkmark")
+    checkIcon:SetVertexColor(0.4, 0.9, 0.4, 1)
+    tile.checkIcon = checkIcon
+
+    tile:SetScript("OnClick", function(t, button)
+        if button == "RightButton" then
+            -- The menu is empty without a record
+            if addon:ResolveRecord(t.decorId) then addon.ContextMenu:ShowForDecor(t, t.decorId) end
+            return
+        end
+        ProgressTab:NavigateToLimitedEvent(block.event, t.decorId)
+    end)
+    tile:SetScript("OnEnter", function(t)
+        t.edge:SetColorTexture(unpack(COLORS.GOLD))
+        ShowEventPreview(t)
+        ShowEventTooltip(t, block.event)
+    end)
+    tile:SetScript("OnLeave", HideEventTileHover)
+    tile:SetScript("OnHide", HideEventTileHover)
+    return tile
+end
+
+-- A progress row like the ones below, with a darker strip of decor icons under it
+function ProgressTab:GetOrCreateLimitedEventBlock(index)
+    if self.limitedEventBlocks[index] then return self.limitedEventBlocks[index] end
+
+    local block = CreateFrame("Button", nil, self.scrollChild)
+    block.tiles = {}
+
+    local bg = block:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT")
+    bg:SetPoint("TOPRIGHT")
+    bg:SetHeight(ROW_HEIGHT)
+    bg:SetColorTexture(0.10, 0.10, 0.13, 0.6)
+    block.bg = bg
+
+    local stripBg = block:CreateTexture(nil, "BACKGROUND")
+    stripBg:SetPoint("TOPLEFT", bg, "BOTTOMLEFT")
+    stripBg:SetPoint("BOTTOMRIGHT")
+    stripBg:SetColorTexture(0.07, 0.07, 0.09, 0.6)
+
+    local bar = CreateFrame("StatusBar", nil, block)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT")
+    bar:SetHeight(ROW_HEIGHT)
+    bar:SetMinMaxValues(0, 100)
+    bar:SetStatusBarTexture("Interface\\RaidFrame\\Raid-Bar-Hp-Fill")
+    bar:SetFrameLevel(block:GetFrameLevel() + 1)
+    block.bar = bar
+
+    -- Children of the bar, so they draw above its fill
+    local eventTitle = addon:CreateFontString(bar, "OVERLAY", "GameFontNormal")
+    eventTitle:SetPoint("LEFT", EVENT_BLOCK_PADDING, 0)
+    eventTitle:SetJustifyH("LEFT")
+    eventTitle:SetWordWrap(false)
+    eventTitle:SetTextColor(unpack(COLORS.TEXT_SECONDARY))
+    addon:SetFontSize(eventTitle, 13, "")
+    block.eventTitle = eventTitle
+
+    local endsText = addon:CreateFontString(bar, "OVERLAY", "GameFontNormal")
+    endsText:SetPoint("LEFT", eventTitle, "RIGHT", 16, 0)
+    endsText:SetJustifyH("LEFT")
+    endsText:SetWordWrap(false)
+    addon:SetFontSize(endsText, 11, "")
+    block.endsText = endsText
+
+    local endsTint = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    endsTint:SetPoint("TOPLEFT", endsText, "TOPLEFT", -6, 3)
+    endsTint:SetPoint("BOTTOMRIGHT", endsText, "BOTTOMRIGHT", 6, -3)
+    block.endsTint = endsTint
+
+    local countText = addon:CreateFontString(bar, "OVERLAY", "GameFontNormal")
+    countText:SetPoint("RIGHT", -EVENT_BLOCK_PADDING, 0)
+    countText:SetJustifyH("RIGHT")
+    addon:SetFontSize(countText, 12, "")
+    block.countText = countText
+
+    local moreText = addon:CreateFontString(block, "OVERLAY", "GameFontNormal")
+    moreText:SetTextColor(unpack(COLORS.TEXT_TERTIARY))
+    addon:SetFontSize(moreText, 12, "")
+    block.moreText = moreText
+
+    block:SetScript("OnClick", function(b)
+        ProgressTab:NavigateToLimitedEvent(b.event)
+    end)
+    block:SetScript("OnEnter", function(b) b.bg:SetColorTexture(0.14, 0.14, 0.16, 0.8) end)
+    block:SetScript("OnLeave", function(b) b.bg:SetColorTexture(0.10, 0.10, 0.13, 0.6) end)
+
+    self.limitedEventBlocks[index] = block
+    return block
+end
+
+-- Returns the block's height, which depends on the lines of icons
+function ProgressTab:SetupLimitedEventBlock(block, event, progress, blockWidth)
+    local innerWidth = blockWidth - EVENT_BLOCK_PADDING * 2
+    local owned = #progress.owned
+    local percent = owned / progress.total * 100
+    block.event = event
+
+    block.endsText:SetText(addon.LimitedEvents:GetEndsText(event))
+    -- Orange on the last two days, unless there is nothing left to get
+    local endsColor = event.daysLeft <= 1 and owned < progress.total and CONSTS.PLACEMENT_BUDGET_WARN_COLOR
+        or COLORS.GOLD
+    block.endsText:SetTextColor(unpack(endsColor))
+    block.endsTint:SetColorTexture(endsColor[1], endsColor[2], endsColor[3], 0.12)
+
+    block.countText:SetText(GetProgressText(owned, progress.total, percent))
+    local progressColor = self:GetProgressColor(percent)
+    block.countText:SetTextColor(unpack(progressColor))
+    block.bar:SetValue(percent)
+    block.bar:SetStatusBarColor(progressColor[1], progressColor[2], progressColor[3], 0.25)
+
+    -- The name gives way when the row is too narrow for all three texts
+    block.eventTitle:SetWidth(0)
+    block.eventTitle:SetText(event.title)
+    local titleWidth, endsWidth, countWidth =
+        block.eventTitle:GetStringWidth(), block.endsText:GetStringWidth(), block.countText:GetStringWidth()
+    local measured = addon:IsUsableUINumber(titleWidth) and addon:IsUsableUINumber(endsWidth)
+        and addon:IsUsableUINumber(countWidth)
+    local titleRoom = measured and innerWidth - endsWidth - countWidth - 40 or innerWidth / 3
+    if not measured or titleWidth > titleRoom then
+        block.eventTitle:SetWidth(math.max(40, titleRoom))
+    end
+
+    -- Missing pieces first. The last cell turns into "+N" when they do not all fit.
+    local step = EVENT_TILE_SIZE + EVENT_TILE_GAP
+    local perLine = math.max(1, math.floor((innerWidth + EVENT_TILE_GAP) / step))
+    local cells = perLine * EVENT_TILE_LINES
+    local function GetCellOffset(index)
+        return EVENT_BLOCK_PADDING + (index - 1) % perLine * step,
+            -EVENT_TILE_TOP - math.floor((index - 1) / perLine) * step
+    end
+    local shown = progress.total <= cells and progress.total or cells - 1
+    for i = 1, shown do
+        local tile = block.tiles[i]
+        if not tile then
+            tile = CreateLimitedEventTile(block)
+            block.tiles[i] = tile
+        end
+        local x, y = GetCellOffset(i)
+        tile.xOffset = x
+        tile:ClearAllPoints()
+        tile:SetPoint("TOPLEFT", block, "TOPLEFT", x, y)
+        tile.isCollected = i > #progress.missing
+        tile.decorId = progress.missing[i] or progress.owned[i - #progress.missing]
+        local icon, iconType = GetEventDecorIcon(tile.decorId)
+        addon:SetIcon(tile.icon, icon, iconType)
+        if iconType ~= "atlas" then
+            -- A reused icon keeps the texcoords of an earlier atlas; restore the crop
+            tile.icon:SetTexCoord(unpack(CONSTS.ICON_CROP_COORDS))
+        end
+        tile.icon:SetAlpha(tile.isCollected and 0.4 or 1)
+        tile.checkIcon:SetShown(tile.isCollected)
+        tile:Show()
+    end
+    for i = shown + 1, #block.tiles do
+        block.tiles[i]:Hide()
+    end
+
+    block.moreText:SetShown(shown < progress.total)
+    if shown < progress.total then
+        local x, y = GetCellOffset(shown + 1)
+        block.moreText:ClearAllPoints()
+        block.moreText:SetPoint("CENTER", block, "TOPLEFT", x + EVENT_TILE_SIZE / 2, y - EVENT_TILE_SIZE / 2)
+        block.moreText:SetText("+" .. (progress.total - shown))
+    end
+
+    local lines = math.ceil(math.min(progress.total, cells) / perLine)
+    local height = EVENT_TILE_TOP + lines * step - EVENT_TILE_GAP + 6
+    block:SetHeight(height)
+    return height
+end
+
+function ProgressTab:BuildLimitedEventsSection(yOffset, columnWidth)
+    local index = 0
+    for _, event in ipairs(addon.LimitedEvents:GetRunning()) do
+        local progress = addon.LimitedEvents:GetProgress(event)
+        if progress.total > 0 then
+            if index == 0 then
+                yOffset = self:PlaceSectionHeader("limitedEventsHeader", addon.L["LIMITED_EVENTS_HEADER"], yOffset)
+            end
+            index = index + 1
+            local block = self:GetOrCreateLimitedEventBlock(index)
+            block:ClearAllPoints()
+            block:SetPoint("TOPLEFT", self.scrollChild, "TOPLEFT", 0, yOffset)
+            block:SetWidth(columnWidth)
+            local height = self:SetupLimitedEventBlock(block, event, progress, columnWidth)
+            block:Show()
+            yOffset = yOffset - height - EVENT_BLOCK_GAP
+        end
+    end
+    if index > 0 then yOffset = yOffset - (SECTION_PADDING - EVENT_BLOCK_GAP) end
+    return yOffset
 end
 
 --------------------------------------------------------------------------------
@@ -1711,6 +2007,20 @@ function ProgressTab:NavigateToDetail(data)
     end
 end
 
+-- decorId is the clicked piece, nil for a click on the block itself
+function ProgressTab:NavigateToLimitedEvent(event, decorId)
+    if event.expansion then
+        addon.VendorsTab:OpenTimewalkingWeek(event.expansion)
+        return
+    end
+
+    -- Counted again: the block can be a moment behind a piece that was just collected
+    local progress = addon.LimitedEvents:GetProgress(event)
+    local filter = #progress.missing > 0 and "incomplete" or "complete"
+    NavigateToSourceTab(addon.DropsTab, "DROPS", event.category, filter)
+    addon.DropsTab:RevealDecor(event.category, event.sourceName, decorId or progress.missing[1] or progress.owned[1])
+end
+
 function ProgressTab:NavigateToProfession(professionName, filter)
     NavigateToSourceTab(addon.ProfessionsTab, "PROFESSIONS", professionName, filter)
 end
@@ -1733,6 +2043,13 @@ ProgressTab:RegisterOwnershipRefresh(function()
 end)
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
+    if ProgressTab:IsShown() then
+        ProgressTab:EnsureIndexes()
+        ProgressTab:RefreshDisplay(true)
+    end
+end)
+
+addon:RegisterInternalEvent(addon.Events.LIMITED_EVENTS_CHANGED, function()
     if ProgressTab:IsShown() then
         ProgressTab:EnsureIndexes()
         ProgressTab:RefreshDisplay(true)

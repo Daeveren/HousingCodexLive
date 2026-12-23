@@ -47,6 +47,7 @@ local COPPER_PER_GOLD = 10000
 local COIN_TEXTURE_FONT_HEIGHT = 14
 local CURRENCY_ICON_SIZE = 14
 local SOURCE_LINE_SPACING = 2
+local EARLIEST_COLLECTED_AT = 1735689600 -- 2025-01-01 UTC, before player housing existed
 local NATIVE_SOURCE_ITEM_COST_BY_QUEST_ID = {
     [98204] = 274481, -- Cursed Keepsake -> Keepsake Corruption
 }
@@ -269,6 +270,16 @@ end
 local function FormatSourceLine(label, value)
     if not label or label == "" or not value or value == "" then return nil end
     return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. value
+end
+
+-- "Collected: <date>" for owned decor, or nil. Only 12.2 fills firstCollectedAt. Blizzard
+-- documents it as a bare time_t, so a value that cannot be a collection date shows nothing.
+local function FormatCollectedLine(record)
+    local collectedAt = record.firstCollectedAt
+    if IsSecretValue(collectedAt) or type(collectedAt) ~= "number" then return nil end
+    if collectedAt < EARLIEST_COLLECTED_AT or collectedAt > GetServerTime() then return nil end
+    local day = date("*t", collectedAt)
+    return FormatSourceLine(addon.L["DETAILS_COLLECTED"], FormatShortDate(day.day, day.month, day.year))
 end
 
 -- Multiline drop names have a short heading followed by localized location (source)
@@ -1011,6 +1022,10 @@ function Preview:UpdateDetails(record)
             self.detailsSource:SetText(addon.L["DETAILS_SOURCE_UNKNOWN"])
         end
     end
+    local collectedLine = FormatCollectedLine(record)
+    if collectedLine then
+        self.detailsSource:SetText(collectedLine .. "\n" .. (self.detailsSource:GetText() or ""))
+    end
     -- After the text is set: a cached item's name can arrive inside this call and re-render
     -- with the name, which the older text above must not overwrite
     if pendingNativeSourceItemID then
@@ -1500,6 +1515,7 @@ end)
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID)
     if not Preview:IsShown() or not Preview.currentRecordID then return end
     if recordID ~= nil and recordID ~= Preview.currentRecordID then return end
-    local record = addon:GetRecord(Preview.currentRecordID)
+    -- ResolveRecord also finds decor missing from the catalog that is not cached
+    local record = addon:ResolveRecord(Preview.currentRecordID)
     if record then Preview:UpdateDetails(record) end
 end)

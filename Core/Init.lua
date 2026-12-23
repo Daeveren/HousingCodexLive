@@ -183,6 +183,10 @@ addon.CONSTANTS = {
     CUSTOM_SORT_THRESHOLD = 100,
     SORT_NATIVE_NEWEST = 0,    -- Enum.HousingCatalogSortType.DateAdded
     SORT_NATIVE_ALPHA = 1,     -- Enum.HousingCatalogSortType.Alphabetical
+    -- 12.2 only: NATIVE_SORT_ENUM maps these three from interface 120200 on
+    SORT_NATIVE_COLLECTED = 2, -- Enum.HousingCatalogSortType.DateAcquired
+    SORT_NATIVE_EXPANSION = 3, -- Enum.HousingCatalogSortType.Expansion
+    SORT_NATIVE_BUDGET = 4,    -- Enum.HousingCatalogSortType.PlacementCost
     SORT_CLIENT_SIZE = 100,    -- Client-side: by size (Huge → None)
     SORT_CLIENT_QUANTITY = 101, -- Client-side: by quantity owned
     SORT_CLIENT_PLACED = 102,   -- Client-side: by quantity placed
@@ -221,6 +225,7 @@ addon.CONSTANTS = {
     },
     DEFAULT_SCENE_ID = Enum.HousingCatalogEntryModelScenePresets.DecorDefault,
     MODEL_SCENE_ID = 1317,  -- HOUSING_CATALOG_DECOR_MODELSCENEID_DEFAULT
+    HOVER_PREVIEW_SIZE = 240,  -- UI/DecorHoverPreview.lua popout at 100%
 
     -- Button styling
     TOGGLE_BUTTON_BACKDROP = {
@@ -280,8 +285,9 @@ addon.CONSTANTS = {
         INPUT_DEBOUNCE = 0.15,            -- User input debounce (slider, resize)
         SEARCH_DEBOUNCE = 0.2,           -- Search input debounce (heavier API call)
         OWNERSHIP_REFRESH_DEBOUNCE = 0.1, -- Collection state change coalescing
+        STANDING_REFRESH_DEBOUNCE = 0.1,  -- Reputation event coalescing
         QUEST_REFRESH_DEBOUNCE = 0.1,     -- Quest event coalescing (completion + cache invalidation)
-        PVP_NAME_RETRIES = { 0.25, 1, 3 }, -- NPC tooltip names can arrive after the initial list
+        NPC_NAME_RETRIES = { 0.25, 1, 3 }, -- NPC tooltip names can arrive after the first request
         STORAGE_UPDATE_DEBOUNCE = 0.5,    -- Housing storage event coalescing
         HISTORY_DEBOUNCE = 2.0,           -- Collection-history snapshot coalescing
         BUDGET_CAPTURE_DEBOUNCE = 0.05,   -- Coalesce bursts before the first placement-budget retry
@@ -293,6 +299,10 @@ addon.CONSTANTS = {
         BUDGET_OWNED_LIST_FALLBACK_DELAY = 10.0,
         ITEM_LINK_LOAD_TIMEOUT = 2.0,     -- Fall back to plain text when item data never loads
         ITEM_COST_NAME_REFRESH_DEBOUNCE = 0.1, -- Coalesce item-cost name loads before a list refresh
+        LIMITED_EVENTS_CHECK_DELAY = 2.0, -- Coalesce login, travel and calendar events before a calendar read
+        LIMITED_EVENTS_LOGIN_RETRY = 10.0, -- Re-check during the login window while something is not ready
+        LIMITED_EVENTS_RETRY = 60.0,      -- Re-check later on while today's calendar cannot be read in full
+        LIMITED_EVENTS_LOGIN_WINDOW = 300, -- The login chat line never appears later than this
     },
 
     -- Progress sidebar additions
@@ -368,6 +378,12 @@ addon.CONSTANTS = {
 -- immutable: to vary one frame, CopyTable() the backdrop and edit the copy before SetBackdrop.
 addon.CONSTANTS.PANEL_BACKDROP = addon.CONSTANTS.TOGGLE_BUTTON_BACKDROP
 
+-- Gate for features held until Patch 12.2; earlier clients must show nothing of them
+do
+    local interfaceVersion = type(GetBuildInfo) == "function" and select(4, GetBuildInfo())
+    addon.CONSTANTS.IS_PATCH_12_2 = (tonumber(interfaceVersion) or 0) >= 120200
+end
+
 -- Saved native sort ID -> Enum.HousingCatalogSortType, read by name so the 12.2 renumbering
 -- keeps "Newest" on DateAdded and "A-Z" on Alphabetical. The fallbacks are the 12.1.7 values.
 do
@@ -376,6 +392,25 @@ do
         [addon.CONSTANTS.SORT_NATIVE_NEWEST] = sortEnum and sortEnum.DateAdded or 0,
         [addon.CONSTANTS.SORT_NATIVE_ALPHA] = sortEnum and sortEnum.Alphabetical or 1,
     }
+    if sortEnum and addon.CONSTANTS.IS_PATCH_12_2 then
+        local nativeSorts = addon.CONSTANTS.NATIVE_SORT_ENUM
+        nativeSorts[addon.CONSTANTS.SORT_NATIVE_COLLECTED] = sortEnum.DateAcquired
+        nativeSorts[addon.CONSTANTS.SORT_NATIVE_EXPANSION] = sortEnum.Expansion
+        nativeSorts[addon.CONSTANTS.SORT_NATIVE_BUDGET] = sortEnum.PlacementCost
+    end
+end
+
+-- False for a native sort this client lacks, such as a 12.2 sort on 12.1.7
+function addon:IsSortTypeSupported(sortType)
+    return sortType >= addon.CONSTANTS.CUSTOM_SORT_THRESHOLD
+        or addon.CONSTANTS.NATIVE_SORT_ENUM[sortType] ~= nil
+end
+
+-- The saved Decor sort, or Newest while this client lacks it. The saved choice is kept.
+function addon:GetSortType()
+    local sortType = self.db and self.db.browser and self.db.browser.sortType
+    if sortType and self:IsSortTypeSupported(sortType) then return sortType end
+    return addon.CONSTANTS.SORT_NATIVE_NEWEST
 end
 
 -- Applies a saved native sort ID to a catalog searcher. Returns true when it was applied;
@@ -385,6 +420,14 @@ function addon:ApplyNativeSortType(searcher, sortType)
     if not searcher or nativeValue == nil then return false end
     searcher:SetSortType(nativeValue)
     return true
+end
+
+-- True when this client's searcher has the 12.2 filter for decor you can buy more copies of
+function addon:SupportsBuyableFilter(searcher)
+    return addon.CONSTANTS.IS_PATCH_12_2 and searcher ~= nil
+        and type(searcher.SetBuyFromUIOnly) == "function"
+        and type(searcher.IsBuyFromUIOnlyActive) == "function"
+        and type(searcher.ToggleBuyFromUIOnly) == "function"
 end
 
 function addon.IsRoomRecord(record)
@@ -416,6 +459,7 @@ addon.Events = {
     QUEST_FACTION_CHANGED           = "QUEST_FACTION_CHANGED",
     ZONE_DECOR_CACHE_INVALIDATED    = "ZONE_DECOR_CACHE_INVALIDATED",
     PLAYER_PROFESSIONS_CHANGED      = "PLAYER_PROFESSIONS_CHANGED",
+    FACTION_STANDING_CHANGED        = "FACTION_STANDING_CHANGED",  -- (namesChanged) true when a localized faction name was updated
     WAYPOINT_CHANGED                = "WAYPOINT_CHANGED",
     COLLECTION_HISTORY_UPDATED      = "COLLECTION_HISTORY_UPDATED",
     PLACEMENT_BUDGET_UPDATED        = "PLACEMENT_BUDGET_UPDATED",
@@ -423,6 +467,8 @@ addon.Events = {
     ENDEAVORS_HOUSE_LEVEL_UPDATED   = "ENDEAVORS_HOUSE_LEVEL_UPDATED",
     ENDEAVORS_INITIATIVE_UPDATED    = "ENDEAVORS_INITIATIVE_UPDATED",
     ENDEAVORS_TASK_COMPLETED        = "ENDEAVORS_TASK_COMPLETED",
+    VENDOR_NAMES_LOADED             = "VENDOR_NAMES_LOADED",  -- localized vendor names missing from the search index arrived
+    LIMITED_EVENTS_CHANGED          = "LIMITED_EVENTS_CHANGED",  -- a holiday or Timewalking week started, ended or lost a day
     ITEM_COST_NAME_LOADED           = "ITEM_COST_NAME_LOADED",  -- (itemID) an item-cost name became readable
 }
 
@@ -904,7 +950,34 @@ local SEARCH_PUNCTUATION_REPLACEMENTS = {
     ["–"] = "-",
     ["—"] = "-",
     ["−"] = "-",
+    ["\227\128\128"] = " ", -- full-width space, typed by Chinese keyboards
+    ["\194\160"] = " ",     -- no-break spaces, common in French text
+    ["\226\128\175"] = " ",
 }
+
+-- strlower changes only A-Z. The other letters of the supported languages: Latin ones lose
+-- their accent, so "e" finds every accented e and the other way round; Cyrillic capitals
+-- become lowercase.
+local SEARCH_LETTERS = {}
+for plain, letters in pairs({
+    a = "ÀÁÂÃÄÅàáâãäå", ae = "Ææ", c = "Çç", d = "Ðð", e = "ÈÉÊËèéêë", i = "ÌÍÎÏìíîï", n = "Ññ",
+    o = "ÒÓÔÕÖØòóôõöø", oe = "Œœ", ss = "ßẞ", th = "Þþ", u = "ÙÚÛÜùúûü", y = "ÝŸýÿ",
+    ["е"] = "Ёё", -- Russian texts often leave the dots out
+}) do
+    for _, letter in ipairs(SplitUTF8Chars(letters)) do
+        SEARCH_LETTERS[letter] = plain
+    end
+end
+for byte = 144, 159 do
+    SEARCH_LETTERS["\208" .. string.char(byte)] = "\208" .. string.char(byte + 32)
+end
+for byte = 160, 175 do
+    SEARCH_LETTERS["\208" .. string.char(byte)] = "\209" .. string.char(byte - 32)
+end
+
+local function FoldSearchLetters(text)
+    return (strlower(text):gsub("[\195-\225][\128-\191]+", SEARCH_LETTERS))
+end
 
 -- Canonicalize punctuation commonly introduced by websites, chat, and rich text.
 -- Both query and candidate text must pass through this helper before comparison.
@@ -916,13 +989,13 @@ function addon:NormalizeSearchText(text)
         normalized = normalized:gsub(source, replacement)
     end
     normalized = normalized:gsub('"', "")
-    return strlower(strtrim(normalized))
+    return FoldSearchLetters(strtrim(normalized))
 end
 
 -- Wraps the first part of displayText that matches normalizedSearch (a query that
 -- already went through NormalizeSearchText) in the gold highlight escape, keeping
--- the name's own spelling and case. Rebuilds the normalized name one character at a
--- time with the same replacements, remembering which original character each byte
+-- the name's own spelling, case and accents. Rebuilds the normalized name one character
+-- at a time with the same replacements, remembering which original character each byte
 -- came from. Returns displayText unchanged when there is no query or match, when the
 -- rebuild disagrees with NormalizeSearchText, or when displayText holds a '|' (an
 -- escape sequence could be split).
@@ -938,6 +1011,7 @@ function addon:HighlightSearchMatch(displayText, normalizedSearch)
         local charLast = pos + #char - 1
         local mapped = SEARCH_PUNCTUATION_REPLACEMENTS[char] or char
         if mapped == '"' then mapped = "" end
+        mapped = FoldSearchLetters(mapped)
         for _ = 1, #mapped do
             byteCount = byteCount + 1
             charStart[byteCount], charEnd[byteCount] = pos, charLast
@@ -946,7 +1020,7 @@ function addon:HighlightSearchMatch(displayText, normalizedSearch)
         pos = charLast + 1
     end
 
-    local untrimmed = strlower(table.concat(parts))
+    local untrimmed = table.concat(parts)
     local normalized = strtrim(untrimmed)
     if normalized == "" or normalized ~= self:NormalizeSearchText(displayText) then return displayText end
     -- strtrim drops only leading/trailing whitespace, so the trimmed text first

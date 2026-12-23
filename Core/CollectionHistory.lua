@@ -11,8 +11,8 @@ local pendingSnapshotRecords = {}
 local IsRoomRecord = addon.IsRoomRecord
 
 local function IsCollectedDecor(recordID)
-    if not recordID or not addon.GetRecord then return false end
-    local record = addon:GetRecord(recordID)
+    -- Only catalog records: the count history stores leaves out hidden decor
+    local record = recordID and addon.decorRecords and addon.decorRecords[recordID]
     return record
         and record.isCollected == true
         and not IsRoomRecord(record)

@@ -68,6 +68,15 @@ local HOUSING_ZONES = {
     ["Razorwind Shores"] = "Horde",
 }
 
+-- Second NPC ID -> main NPC ID, for sellers the game has twice in one zone with the same
+-- stock and prices. Seller lists and zone totals show only the main ID; the NPC tooltip and
+-- the local map pins still know both. The main ID needs every item of the second one, and is
+-- the one RenownData uses (tools/tests/test_vendor_second_ids.py).
+local MAIN_VENDOR_NPC_IDS = {
+    [88223] = 78564,  -- Sergeant Crowler (Lunarfall)
+    [97140] = 115736, -- First Arcanist Thalyssra (Suramar)
+}
+
 local PROFESSION_ENUM = Enum and Enum.Profession or {}
 
 local SILVERMOON_PROFESSION_VENDOR_ENUMS = {
@@ -525,6 +534,16 @@ function addon:ShouldShowVendorForPlayerProfessionFilter(npcId)
     return learnedProfessionSkillLines[requiredSkillLine] == true
 end
 
+function addon:GetMainVendorNPCID(npcId)
+    return MAIN_VENDOR_NPC_IDS[npcId] or npcId
+end
+
+local function ResolvePromoRecords()
+    for decorId in pairs(addon.PromotionalDecorIds or {}) do
+        addon:ResolveRecord(decorId)
+    end
+end
+
 function addon:BuildVendorIndex()
     if not self.VendorSourceData then
         self:Debug("Cannot build vendor index: VendorSourceData not loaded")
@@ -622,7 +641,9 @@ function addon:BuildVendorIndex()
                         }
                     end
 
-                    table.insert(self.vendorHierarchy[expansionKey].zones[zoneName], vendorData)
+                    if self:GetMainVendorNPCID(npcId) == npcId then
+                        table.insert(self.vendorHierarchy[expansionKey].zones[zoneName], vendorData)
+                    end
                 end
             end
         end
@@ -685,9 +706,7 @@ function addon:BuildVendorIndex()
     -- index afterwards so the next search picks up the newly resolved name and
     -- sourceText tokens. (cachedAllRecordIDs is cleared per-resolve inside
     -- ResolveRecord itself.)
-    for decorId in pairs(self.PromotionalDecorIds) do
-        self:ResolveRecord(decorId)
-    end
+    ResolvePromoRecords()
     local enriched = self:EnrichVendorSourceText()
     self.byWordIndexBuilt = false
 
@@ -918,10 +937,12 @@ function addon:GetVendorFaction(npcId, zoneName)
     return locData and locData.faction
 end
 
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKind)
     wipe(addon.vendorExpansionProgressCache)
     wipe(addon.vendorZoneProgressCache)
     addon.vendorUniqueProgressCache = nil
+    -- A storage refresh lets lookups that found nothing try again.
+    if updateKind == "bulk" then ResolvePromoRecords() end
 end)
 
 -- Eagerly build vendor index at data load so tooltip overlay and map pins

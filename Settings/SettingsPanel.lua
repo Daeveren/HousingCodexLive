@@ -264,6 +264,21 @@ function addon.Settings:Initialize()
     )
     minimapCheck:SetPoint("TOPLEFT", COL1_X, yOffset)
     self.minimapCheck = minimapCheck
+
+    -- Login chat line for running holidays and Timewalking weeks
+    local limitedEventsCheck = CreateCheckbox(
+        panel,
+        L["OPTIONS_ANNOUNCE_LIMITED_EVENTS"],
+        L["OPTIONS_ANNOUNCE_LIMITED_EVENTS_TOOLTIP"],
+        function() return addon.db and addon.db.settings.announceLimitedEvents end,
+        function(checked)
+            if addon.db then
+                addon.db.settings.announceLimitedEvents = checked
+            end
+        end
+    )
+    limitedEventsCheck:SetPoint("TOPLEFT", COL2_X, yOffset)
+    self.limitedEventsCheck = limitedEventsCheck
     yOffset = yOffset - 26
 
     --------------------------------------------------------------------------------

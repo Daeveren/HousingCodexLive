@@ -25,7 +25,7 @@ local ITEM_ROW_HEIGHT = 22
 local HEADER_HEIGHT = 24
 local TITLE_BAR_HEIGHT = 28
 local ICON_SIZE = 20
-local PREVIEW_SIZE = 240
+local PREVIEW_SIZE = addon.CONSTANTS.HOVER_PREVIEW_SIZE
 local PADDING = 8
 local MAX_VISIBLE_ENTRIES = 10
 local COLLAPSED_HEIGHT = TITLE_BAR_HEIGHT - 6
@@ -86,12 +86,6 @@ local function GetOverlayFrameLevel()
     return topPinLevel + 1
 end
 
--- Model scene constants (same as tile display)
-local MODEL_SCENE_ID = addon.CONSTANTS.MODEL_SCENE_ID
-
--- Auto-rotation speed (centralized in CONSTANTS.CAMERA)
-local ROTATION_SPEED = addon.CONSTANTS.CAMERA.ROTATION_SPEED
-
 -- Arrow rotation angles (bag-arrow atlas points right by default)
 local ARROW_COLLAPSED = math.pi / 2        -- Points down
 local ARROW_EXPANDED = 3 * math.pi / 2    -- Points up
@@ -108,7 +102,6 @@ local currentMapID = nil
 local frame = nil
 local contentFrame = nil
 local previewFrame = nil
-local previewModelScene = nil
 local expandedCategories = {}   -- categoryKey -> true/false
 local lastCategoryMapID = nil   -- reset on zone change
 
@@ -135,10 +128,6 @@ local CancelAnimation  -- forward declaration (called in OnHide, defined in Anim
 local function GetPreviewSize()
     local scale = addon.db and addon.db.settings.zoneOverlayPreviewScale or 1.0
     return RoundMin(PREVIEW_SIZE * scale)
-end
-
-local function GetPreviewIconSize(size)
-    return RoundMin(size - 16)
 end
 
 -- Helper: place a map pin for a vendor NPC
@@ -172,7 +161,6 @@ end
 local function CreatePreviewFrame()
     if previewFrame then return end
 
-    local size = GetPreviewSize()
     -- A WorldMapFrame child, like the panel, so the popout composites with the map and
     -- other UI panels draw over it. A sibling of the panel rather than a child: the panel
     -- sets SetClipsChildren(true) for its expand animation, which would crop the popout.
@@ -183,42 +171,13 @@ local function CreatePreviewFrame()
     -- Blizzard precedent for the ModelScene: WorldMapThreatFrameTemplate is registered via
     -- AddOverlayFrame (parent = WorldMapFrame) and holds two ModelScenes on this same
     -- NonInteractableModelSceneMixinTemplate.
-    previewFrame = CreateFrame("Frame", nil, WorldMapFrame, "BackdropTemplate")
-    previewFrame:SetFrameStrata("DIALOG")
-    previewFrame:SetSize(size + 8, size + 8)
-    previewFrame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 2, right = 2, top = 2, bottom = 2 },
-    })
-    previewFrame:SetBackdropColor(0.08, 0.08, 0.1, 0.95)
-    previewFrame:SetBackdropBorderColor(0.4, 0.4, 0.4, 1)
-    previewFrame:Hide()
-
-    -- Icon fallback (for items without models)
-    local icon = previewFrame:CreateTexture(nil, "ARTWORK")
-    local iconSize = GetPreviewIconSize(size)
-    icon:SetSize(iconSize, iconSize)
-    icon:SetPoint("CENTER")
-    icon:SetTexCoord(unpack(addon.CONSTANTS.ICON_CROP_COORDS))
-    previewFrame.icon = icon
+    previewFrame = addon:CreateDecorHoverPreview(WorldMapFrame, "DIALOG", GetPreviewSize())
 end
 
-local function ShowPreview(itemRow, recordID)
+local function ShowPreview(recordID)
     CreatePreviewFrame()
 
-    local record = addon:GetRecord(recordID)
-    if not record then
-        previewFrame:Hide()
-        return
-    end
-
-    -- Apply current preview size
-    local size = GetPreviewSize()
-    previewFrame:SetSize(size + 8, size + 8)
-    local iconSize = GetPreviewIconSize(size)
-    previewFrame.icon:SetSize(iconSize, iconSize)
+    previewFrame:SetPreviewSize(GetPreviewSize())
 
     -- Position beside the overlay panel
     previewFrame:ClearAllPoints()
@@ -229,52 +188,7 @@ local function ShowPreview(itemRow, recordID)
         previewFrame:SetPoint("TOPLEFT", frame, "TOPRIGHT", 4, 0)
     end
 
-    -- Try 3D model first
-    local useModel = record.modelAsset and record.modelAsset > 0
-    if useModel then
-        if not previewModelScene then
-            previewModelScene = CreateFrame("ModelScene", nil, previewFrame, "NonInteractableModelSceneMixinTemplate")
-            previewModelScene:TransitionToModelSceneID(MODEL_SCENE_ID,
-                addon.CONSTANTS.CAMERA.TRANSITION_IMMEDIATE,
-                addon.CONSTANTS.CAMERA.MODIFICATION_MAINTAIN, true)
-
-            -- Auto-rotate via child driver frame (avoids taint on ModelScene OnUpdate)
-            local rotationDriver = CreateFrame("Frame", nil, previewModelScene)
-            previewModelScene.rotationDriver = rotationDriver
-            rotationDriver:SetScript("OnUpdate", function(self, elapsed)
-                local actor = self.actor
-                if actor then
-                    local yaw = actor:GetYaw() or 0
-                    actor:SetYaw(yaw + elapsed * ROTATION_SPEED)
-                end
-            end)
-        end
-        previewModelScene:ClearAllPoints()
-        previewModelScene:SetPoint("TOPLEFT", 4, -4)
-        previewModelScene:SetPoint("BOTTOMRIGHT", -4, 4)
-
-        local actor = previewModelScene:GetActorByTag("decor") or previewModelScene:GetActorByTag("item")
-        if actor then
-            previewModelScene.rotationDriver.actor = actor
-            actor:SetPreferModelCollisionBounds(true)
-            actor:SetModelByFileID(record.modelAsset)
-            actor:SetYaw(0)
-            previewModelScene:Show()
-            previewFrame.icon:Hide()
-            previewFrame:Show()
-            return
-        end
-    end
-
-    -- Fallback: 2D icon
-    if previewModelScene then previewModelScene:Hide() end
-    addon:SetIcon(previewFrame.icon, record.icon or FALLBACK_ICON, record.iconType)
-    if record.iconType ~= "atlas" then
-        -- An earlier atlas leaves its own texcoords behind; restore the icon crop
-        previewFrame.icon:SetTexCoord(unpack(addon.CONSTANTS.ICON_CROP_COORDS))
-    end
-    previewFrame.icon:Show()
-    previewFrame:Show()
+    previewFrame:ShowRecord(addon:GetRecord(recordID))
 end
 
 local function HidePreview()
@@ -473,7 +387,7 @@ local function CreateOverlayFrame()
 
             row:SetScript("OnEnter", function(self)
                 if self.isHeader or not self.recordID then return end
-                ShowPreview(self, self.recordID)
+                ShowPreview(self.recordID)
                 local tooltip = HousingCodexMapTooltip
                 tooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
                 local L = addon.L
@@ -902,11 +816,7 @@ function ZoneOverlay:UpdateAlpha()
 end
 
 function ZoneOverlay:UpdatePreviewSize()
-    if not previewFrame then return end
-    local size = GetPreviewSize()
-    previewFrame:SetSize(size + 8, size + 8)
-    local iconSize = GetPreviewIconSize(size)
-    previewFrame.icon:SetSize(iconSize, iconSize)
+    if previewFrame then previewFrame:SetPreviewSize(GetPreviewSize()) end
 end
 
 -- Deliberately no combat guard. The project suppresses its standalone *windows* mid-combat,

@@ -239,7 +239,10 @@ local function BuildPinEntriesForMap(mapID, mapType)
             local dedupKey = vendorData.npcId .. ":" .. (sourceMapID or 0)
             local offWeek = hideOffWeekTimewalking and timewalkingWeek:IsVendorOffWeek(vendorData.npcId)
             local hiddenFaction = not showOtherFaction and addon:IsOtherFactionVendor(vendorData.faction)
-            if not seenNpcIds[dedupKey] and not offWeek and not hiddenFaction then
+            -- Clusters count a seller with two NPC IDs once; its own map keeps both pins
+            local isClustered = isContinent or (isZone and sourceMapID and sourceMapID ~= mapID)
+            local isRepeat = isClustered and addon:GetMainVendorNPCID(vendorData.npcId) ~= vendorData.npcId
+            if not seenNpcIds[dedupKey] and not offWeek and not hiddenFaction and not isRepeat then
                 -- Resolve map rect once per unique source map
                 if sourceMapID and not pinRectCache[sourceMapID] then
                     if sourceMapID == mapID then

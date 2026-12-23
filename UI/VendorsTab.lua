@@ -688,13 +688,11 @@ local function VendorDecorRowOnClick(row, button)
     })
 end
 
-local function VendorDecorRowOnEnter(row)
+local function ShowVendorDecorRowHover(row)
     local decorId = row.decorId
     if not (VendorsTab:IsSelectedVendor(row) and VendorsTab.selectedDecorId == decorId) then
         row.name:SetTextColor(1, 1, 1, 1)
     end
-    VendorsTab:SetHoverVendorDecor(row.npcId, row.zoneName, decorId)
-    addon:FireEvent("RECORD_SELECTED", decorId)
 
     local L = addon.L
     addon:AnchorTooltipToCursor(row)
@@ -717,7 +715,16 @@ local function VendorDecorRowOnEnter(row)
             string.format(L["RENOWN_REQUIRED"], row.requiredStandingText),
             color[1], color[2], color[3])
     end
+    if row.unmetFactionText then
+        GameTooltip:AddLine(row.unmetFactionText, 0.8, 0.4, 0.2)
+    end
     GameTooltip:Show()
+end
+
+local function VendorDecorRowOnEnter(row)
+    VendorsTab:SetHoverVendorDecor(row.npcId, row.zoneName, row.decorId)
+    addon:FireEvent("RECORD_SELECTED", row.decorId)
+    ShowVendorDecorRowHover(row)
 end
 
 local function VendorDecorRowOnLeave(row)
@@ -1336,6 +1343,8 @@ function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
         -- Highlight the raw name before the requirement suffix is appended.
         local displayName = addon:HighlightSearchMatch(addon:ResolveDecorName(decorId, record), searchText)
         local renownSource = addon:GetVendorDecorRenownSource(frame.npcId, decorId)
+        row.unmetFactionText = renownSource and not row.isCollected
+            and addon:GetUnmetFactionSideText(renownSource.factionSide) or nil
         if renownSource and renownSource.requiredStanding then
             local faction = renownSource.faction
             row.requiredStandingText = addon:LocalizeRequiredStanding(
@@ -1343,7 +1352,8 @@ function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
             row.requirementMet = row.isCollected or addon:HasMetItemStandingRequirement(
                 faction.factionID,
                 renownSource.requiredStanding,
-                renownSource.requiredRankLevel)
+                renownSource.requiredRankLevel,
+                renownSource.factionSide)
             local color = row.requirementMet and "|cFF66AA66" or "|cFFCC6630"
             displayName = displayName .. "  " .. color .. row.requiredStandingText .. "|r"
         end
@@ -1713,6 +1723,18 @@ function VendorsTab:OpenToVendor(npcId)
     if ok and shown then
         self:NavigateToVendor(npcId)
     end
+end
+
+-- Open the Vendors tab on the sellers of one Timewalking week, every other filter cleared.
+-- navigatingToVendor holds back the rebuild with the saved filters, which could replace the
+-- saved expansion and collapse its zones before the filters are cleared.
+function VendorsTab:OpenTimewalkingWeek(expansion)
+    self.navigatingToVendor = true
+    xpcall(function() addon.Tabs:SelectTab("VENDORS") end, CallErrorHandler)
+    self.navigatingToVendor = nil
+    if not self.frame then return end
+    self:ResetFiltersForNavigation()
+    self:SetTimewalkingFilter(expansion)
 end
 
 function VendorsTab:NavigateFromProgress(expansionKey, filter)
@@ -2111,6 +2133,24 @@ addon:RegisterInternalEvent(addon.Events.PLAYER_PROFESSIONS_CHANGED, function()
     if VendorsTab:IsShown() then
         VendorsTab:RefreshDisplay()
     end
+end)
+
+-- A standing never changes which rows are listed, so redraw the visible ones in place.
+-- The rows stay shown, because hiding one would drop the player's hover.
+-- Only a new faction name can add search matches, which needs a full rebuild.
+addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function(namesChanged)
+    if not (VendorsTab:IsShown() and VendorsTab.vendorScrollBox) then return end
+    if namesChanged and not VendorsTab.navigatingToVendor and VendorsTab:GetActiveSearchText() ~= "" then
+        VendorsTab:RefreshDisplay()
+        return
+    end
+    VendorsTab.vendorScrollBox:ForEachFrame(function(frame, elementData)
+        if elementData.isZoneHeader then return end
+        VendorsTab:SetupDecorRows(frame, elementData.decorIds, elementData.searchText)
+        for _, row in ipairs(frame.decorRows) do
+            if row:IsShown() and GameTooltip:IsOwned(row) then ShowVendorDecorRowHover(row) end
+        end
+    end)
 end)
 
 -- An item-token name arriving can add currency search matches; coalesce a burst of loads.

@@ -49,6 +49,7 @@ L["FILTER_INDOORS"] = "Innen"
 L["FILTER_OUTDOORS"] = "Außen"
 L["FILTER_DYEABLE"] = "Färbbar"
 L["FILTER_FIRST_ACQUISITION"] = "Bonus für den ersten Erwerb"
+L["FILTER_BUYABLE"] = "Weiteres Exemplar kaufbar" -- 12.2 only: hidden on earlier clients
 L["FILTER_WISHLIST_ONLY"] = "Nur Wunschliste"
 L["FILTER_PROMO_ONLY"] = "Nur Promo"
 L["FILTER_HIDE_SHOP_ITEMS"] = "Shop-Gegenstände ausblenden"
@@ -80,6 +81,13 @@ L["SORT_ALPHABETICAL_TIP"] = "Alphabetische Reihenfolge (A bis Z)"
 L["SORT_SIZE_TIP"] = "Größtes Dekor zuerst (Riesig bis Winzig)"
 L["SORT_QUANTITY_TIP"] = "Dekor mit den meisten Exemplaren in deinem Besitz zuerst"
 L["SORT_PLACED_TIP"] = "Dekor mit den meisten platzierten Exemplaren in deinem Haus zuerst"
+-- 12.2 only: hidden on earlier clients (addon:IsSortTypeSupported)
+L["SORT_COLLECTED"] = "Gesammelt"
+L["SORT_EXPANSION"] = "Erweiterung"
+L["SORT_BUDGET"] = "Budget"
+L["SORT_COLLECTED_TIP"] = "Nach dem Datum, an dem du das Dekor gesammelt hast"
+L["SORT_EXPANSION_TIP"] = "Nach der zugehörigen Erweiterung"
+L["SORT_BUDGET_TIP"] = "Nach dem benötigten Dekorbudget"
 
 --------------------------------------------------------------------------------
 -- Result Count & Empty State
@@ -107,6 +115,7 @@ L["DETAILS_NO_SELECTION"] = "Wähle ein Objekt aus"
 L["DETAILS_OWNED"] = "Im Besitz: %d"
 L["DETAILS_PLACED"] = "Platziert: %d"
 L["DETAILS_NOT_OWNED"] = "Nicht im Besitz"
+L["DETAILS_COLLECTED"] = "Gesammelt" -- 12.2 only: hidden on earlier clients
 L["DETAILS_SIZE"] = "Größe:"
 L["DETAILS_PLACE"] = "Platzierung:"
 L["DETAILS_ADDED_PATCH"] = "Hinzugefügt in Patch:"
@@ -191,6 +200,8 @@ L["OPTIONS_SHOW_COLLECTED"] = "Mengen auf den Kacheln anzeigen"
 L["OPTIONS_SHOW_COLLECTED_TOOLTIP"] = "Auf jeder Kachel anzeigen, wie viele Exemplare du besitzt und wie viele du platziert hast"
 L["OPTIONS_SHOW_MINIMAP"] = "Minikarten-Button anzeigen"
 L["OPTIONS_SHOW_MINIMAP_TOOLTIP"] = "Den Housing-Codex-Button auf der Minikarte anzeigen"
+L["OPTIONS_ANNOUNCE_LIMITED_EVENTS"] = "Zeitlich begrenztes Dekor im Chat"
+L["OPTIONS_ANNOUNCE_LIMITED_EVENTS_TOOLTIP"] = "Beim Einloggen eine Chatzeile ausgeben, wenn ein Feiertag oder eine Zeitwanderungswoche läuft und dir davon noch Dekor fehlt. Jedes Event wird einmal gemeldet."
 L["OPTIONS_VENDOR_INDICATORS"] = "Dekorobjekte bei Händlern markieren"
 L["OPTIONS_VENDOR_INDICATORS_TOOLTIP"] = "Dekorobjekte bei Händlern mit dem Symbol von Housing Codex markieren"
 L["OPTIONS_VENDOR_OWNED_CHECKMARK"] = "Häkchen bei gesammeltem Dekor anzeigen"
@@ -559,6 +570,14 @@ L["PROGRESS_HISTORY_TOOLTIP_NO_SNAPSHOT"] = "Für diesen Tag wurde kein Stand ge
 L["PROGRESS_HISTORY_TOOLTIP_HINT"] = "Aktualisiert sich, wenn sich deine gesammelte Dekoranzahl ändert."
 L["PROGRESS_ACHIEVEMENT_CATEGORIES"] = "Erfolgskategorien"
 L["PROGRESS_DROP_CATEGORIES"] = "Beutekategorien"
+L["LIMITED_EVENTS_HEADER"] = "Zeitlich begrenztes Dekor"
+L["LIMITED_EVENT_ENDS_TODAY"] = "endet heute"
+L["LIMITED_EVENT_ENDS_TOMORROW"] = "endet morgen"
+L["LIMITED_EVENT_ENDS_DAYS"] = "endet in %d Tagen"
+L["LIMITED_EVENT_TIMEWALKING"] = "Zeitwanderung: %s"
+L["LIMITED_EVENT_CHAT"] = "%s %s. Noch fehlend: %d von %d Stücken."
+L["LIMITED_EVENT_CLICK_OPEN"] = "Linksklick, um die Quelle anzuzeigen"
+L["LIMITED_EVENT_CLICK_MENU"] = "Rechtsklick für weitere Optionen"
 --------------------------------------------------------------------------------
 -- Zone Overlay (World Map)
 --------------------------------------------------------------------------------

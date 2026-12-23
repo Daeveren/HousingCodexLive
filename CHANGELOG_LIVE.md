@@ -2,6 +2,27 @@
 
 All notable changes to Housing Codex.
 
+**4.1.0** (2026-12-23)
+
+**Added**
+- NEW feature! Limited-Time Decor in the Progress tab shows decor from running holidays and Timewalking weeks, click to see where to get it
+- One-time chat message per holiday or Timewalking week when you are missing its decor, can be turned off in addon settings
+
+**Changed**
+- Accents are now optional in every search box (e finds é, u finds ü, n finds ñ)
+- Improved Decor tab search for non-English clients
+- Renown and Vendors tooltips now show when a reward needs an Alliance or Horde character
+- Updated garrison decor vendor data
+- More preparations for the upcoming patch 12.2.0
+
+**Fixed**
+- Promotional items no longer disappear after buying or placing decor
+- Saved filters no longer reset when you search while the addon is loading
+- Excluding words in the Decor tab search now works correctly
+- Newly earned reputation ranks now show right away in the Vendors tab
+- Fixed some vendors appearing twice
+- Improved reliability of owned counts in Preview and Wishlist
+
 **4.0.0** (2026-12-21)
 
 **Added**

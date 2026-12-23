@@ -540,6 +540,7 @@ function Filters:AreAdvancedFiltersAtDefault(ignoreAddedPatchFilter)
 
     -- First Acquisition must be disabled (default is false)
     if searcher:IsFirstAcquisitionBonusOnlyActive() then return false end
+    if addon:SupportsBuyableFilter(searcher) and searcher:IsBuyFromUIOnlyActive() then return false end
     if not ignoreAddedPatchFilter and self:HasActiveAddedPatchFilter() then return false end
 
     -- All tag filters must be enabled (default is true)
@@ -581,6 +582,7 @@ function Filters:SaveState()
         db.outdoors = searcher:IsAllowedOutdoorsActive()
         db.dyeable = searcher:IsCustomizableOnlyActive()
         db.firstAcquisition = searcher:IsFirstAcquisitionBonusOnlyActive()
+        if addon:SupportsBuyableFilter(searcher) then db.buyable = searcher:IsBuyFromUIOnlyActive() end
 
         -- Save tag filter states (sparse: only disabled tags, default is enabled)
         if addon.FilterBar and addon.FilterBar.tagGroups then
@@ -651,15 +653,13 @@ function Filters:RestoreState()
         -- Restore searcher-based filters
         if searcher then
             -- Restore sort type (only native sorts go to catalogSearcher)
-            local sortType = addon.db.browser.sortType or 0
-            if sortType < addon.CONSTANTS.CUSTOM_SORT_THRESHOLD then
-                addon:ApplyNativeSortType(searcher, sortType)
-            end
+            addon:ApplyNativeSortType(searcher, addon:GetSortType())
 
             searcher:SetAllowedIndoors(db.indoors ~= false)
             searcher:SetAllowedOutdoors(db.outdoors ~= false)
             searcher:SetCustomizableOnly(db.dyeable or false)
             searcher:SetFirstAcquisitionBonusOnly(db.firstAcquisition or false)
+            if addon:SupportsBuyableFilter(searcher) then searcher:SetBuyFromUIOnly(db.buyable == true) end
 
             -- Restore tag filters
             if db.tagFilters and addon.FilterBar and addon.FilterBar.tagGroups then
@@ -737,6 +737,9 @@ function Filters:ResetAllFilters(options)
                 addon.catalogSearcher:SetAllowedIndoors(true)
                 addon.catalogSearcher:SetAllowedOutdoors(true)
                 addon.catalogSearcher:SetFirstAcquisitionBonusOnly(false)
+                if addon:SupportsBuyableFilter(addon.catalogSearcher) then
+                    addon.catalogSearcher:SetBuyFromUIOnly(false)
+                end
             end
         end
     end)
@@ -753,6 +756,7 @@ function Filters:ResetAllFilters(options)
         db.outdoors = true
         db.dyeable = false
         db.firstAcquisition = false
+        if addon.CONSTANTS.IS_PATCH_12_2 then db.buyable = false end
         db.tagFilters = {}
     end
 

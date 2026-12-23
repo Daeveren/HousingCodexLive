@@ -301,8 +301,11 @@ end
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKind)
     wipe(addon.dropCategoryProgressCache)
     addon.dropUniqueProgressCache = nil
-    -- A storage refresh clears hidden records from the search pool.
-    if updateKind == "bulk" then ResolvePricedDrops() end
+    -- A storage refresh lets lookups that found nothing try again.
+    if updateKind == "bulk" then
+        addon:ResolveDropShopRecords()
+        ResolvePricedDrops()
+    end
 end)
 
 addon:RegisterInternalEvent("DATA_LOADED", function()

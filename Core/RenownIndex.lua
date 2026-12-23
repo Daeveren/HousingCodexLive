@@ -58,9 +58,12 @@ local function GetFriendshipReputationRanks(friendshipFactionID)
     return C_GossipInfo.GetFriendshipReputationRanks(friendshipFactionID)
 end
 
+-- Same order as the standing info, so search matches the name a card shows.
 local function ResolveFactionLocalizedName(factionID)
     if not factionID then return nil end
-    local data = GetFactionDataByID(factionID)
+    local data = GetMajorFactionData(factionID)
+    if data and data.name then return data.name end
+    data = GetFactionDataByID(factionID)
     return data and data.name
 end
 
@@ -146,13 +149,14 @@ local function ResolveDecorEntriesForFaction(factionData)
     local seen = {}
     local sourceOrder = 0
 
-    local function addEntry(decorId, requiredStanding, requiredRankLevel)
+    local function addEntry(decorId, requiredStanding, requiredRankLevel, factionSide)
         if not decorId or seen[decorId] then return end
         sourceOrder = sourceOrder + 1
         table.insert(entries, {
             decorId = decorId,
             requiredStanding = requiredStanding,
             requiredRankLevel = requiredRankLevel,
+            factionSide = factionData.factionSide or factionSide,
             sourceOrder = sourceOrder,
         })
         seen[decorId] = true
@@ -161,7 +165,7 @@ local function ResolveDecorEntriesForFaction(factionData)
     -- First: check static rewards for pre-populated decorIds with per-item standing
     if factionData.rewards then
         for _, reward in ipairs(factionData.rewards) do
-            addEntry(reward.decorId, reward.requiredStanding, reward.requiredRankLevel)
+            addEntry(reward.decorId, reward.requiredStanding, reward.requiredRankLevel, reward.factionSide)
         end
     end
 
@@ -241,6 +245,7 @@ local function IndexFactionSources(factionEntry)
             faction = factionEntry,
             requiredStanding = decorEntry.requiredStanding,
             requiredRankLevel = decorEntry.requiredRankLevel,
+            factionSide = decorEntry.factionSide,
         }
         associationsByDecorID[decorEntry.decorId] = association
         AddToListMap(addon.renownSourcesByDecorID, decorEntry.decorId, association)
@@ -433,7 +438,17 @@ function addon:HasMetStandingRequirement(factionID)
     return false
 end
 
-function addon:HasMetItemStandingRequirement(factionID, itemReqStanding, requiredRankLevel)
+-- Why the current character's faction can never buy a one-faction reward or use a
+-- one-faction track, or nil when its faction is fine.
+function addon:GetUnmetFactionSideText(factionSide)
+    if not factionSide or not self:IsOtherFactionVendor(factionSide) then return nil end
+    return L[factionSide == "Horde" and "RENOWN_NEEDS_HORDE" or "RENOWN_NEEDS_ALLIANCE"]
+end
+
+-- factionSide is the side of the reward's track or, on a track both factions share, its own:
+-- a shared track can hold an Alliance and a Horde version.
+function addon:HasMetItemStandingRequirement(factionID, itemReqStanding, requiredRankLevel, factionSide)
+    if self:GetUnmetFactionSideText(factionSide) then return false end
     if not itemReqStanding then return true end
 
     local standing = self:GetFactionStandingInfo(factionID)
@@ -513,6 +528,14 @@ function addon:GetFactionStandingInfo(factionID)
     return info
 end
 
+-- Alphabetical by the displayed name: the localized name, so non-English clients see
+-- their own order, else the scraped English label.
+local function SortFactionsByName(factions)
+    table.sort(factions, function(a, b)
+        return (a.localizedLabel or a.label or "") < (b.localizedLabel or b.label or "")
+    end)
+end
+
 function addon:BuildRenownIndex()
     if not self.RenownSourceData then
         self:Debug("Cannot build Renown index: RenownSourceData not loaded")
@@ -565,13 +588,8 @@ function addon:BuildRenownIndex()
         end
     end
 
-    -- Sort factions within each expansion alphabetically by the displayed
-    -- name: prefer the localized name so non-EN clients see alphabetical order
-    -- in their own language; fall back to the scraped English label.
     for _, expData in pairs(self.renownHierarchy) do
-        table.sort(expData.factions, function(a, b)
-            return (a.localizedLabel or a.label or "") < (b.localizedLabel or b.label or "")
-        end)
+        SortFactionsByName(expData.factions)
     end
 
     SortSourceAssociationLists(self.renownSourcesByDecorID)
@@ -604,19 +622,21 @@ function addon:GetVendorDecorRenownSource(npcId, decorId)
     return sources and sources[1] or nil
 end
 
+local function FactionNameMatches(faction, searchText)
+    if faction.label
+        and addon:NormalizeSearchText(faction.label):find(searchText, 1, true) then
+        return true
+    end
+    return faction.localizedLabel ~= nil and faction.localizedLabel ~= faction.label
+        and addon:NormalizeSearchText(faction.localizedLabel):find(searchText, 1, true) ~= nil
+end
+
 function addon:RenownVendorMatchesSearch(npcId, searchText)
     if not npcId or not searchText or searchText == "" then return false end
     if not EnsureRenownIndex() then return false end
 
     for _, faction in ipairs(self.renownFactionsByVendorNPCID[npcId] or {}) do
-        if faction.label
-            and self:NormalizeSearchText(faction.label):find(searchText, 1, true) then
-            return true
-        end
-        if faction.localizedLabel and faction.localizedLabel ~= faction.label
-            and self:NormalizeSearchText(faction.localizedLabel):find(searchText, 1, true) then
-            return true
-        end
+        if FactionNameMatches(faction, searchText) then return true end
     end
     return false
 end
@@ -632,25 +652,28 @@ function addon:GetRenownFactionDisplayName(factionData, standing)
     return nil
 end
 
--- Targeted refresh of the cached localizedLabel for a single faction. Called
--- from the Renown tab event handler when MAJOR_FACTION_RENOWN_LEVEL_CHANGED or
--- MAJOR_FACTION_UNLOCKED fires (both payloads carry majorFactionID). Safe to
--- call with a factionID that isn't in the hierarchy (no-op). Skipped for
--- UPDATE_FACTION because that event carries no factionID payload and faction
--- names don't change on reputation-value updates anyway.
-function addon:RefreshFactionLocalizedLabel(factionID)
-    if not factionID then return end
-    for _, expData in pairs(self.renownHierarchy) do
-        if expData.factions then
-            for _, entry in ipairs(expData.factions) do
-                if entry.factionID == factionID then
-                    entry.localizedLabel = ResolveFactionLocalizedName(factionID)
-                    self.byWordIndexBuilt = false
-                    return
+-- Re-read localized names the client did not have when the index was built, and the
+-- name of the given faction. Returns true when a name changed.
+local function RefreshFactionLocalizedLabels(changedFactionID)
+    local anyChanged = false
+    for _, expData in pairs(addon.renownHierarchy) do
+        local changed = false
+        for _, entry in ipairs(expData.factions) do
+            if not entry.localizedLabel or entry.factionID == changedFactionID then
+                local label = ResolveFactionLocalizedName(entry.factionID)
+                if label and label ~= entry.localizedLabel then
+                    entry.localizedLabel = label
+                    changed = true
                 end
             end
         end
+        if changed then
+            SortFactionsByName(expData.factions)
+            anyChanged = true
+        end
     end
+    if anyChanged then addon.byWordIndexBuilt = false end
+    return anyChanged
 end
 
 function addon:GetSortedRenownExpansions()
@@ -741,3 +764,22 @@ addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
     wipe(addon.renownProgressCache)
     wipe(addon.renownExpansionProgressCache)
 end)
+
+-- Several tabs read the standing cache, so it is cleared here whichever tab is open.
+-- Listeners get one FACTION_STANDING_CHANGED per burst.
+local standingRefreshPending, namesChanged = false, false
+local function OnStandingChanged(majorFactionID)
+    wipe(addon.renownStandingCache)
+    namesChanged = RefreshFactionLocalizedLabels(majorFactionID) or namesChanged
+    if standingRefreshPending then return end
+    standingRefreshPending = true
+    C_Timer.After(addon.CONSTANTS.TIMER.STANDING_REFRESH_DEBOUNCE, function()
+        local changed = namesChanged
+        standingRefreshPending, namesChanged = false, false
+        addon:FireEvent(addon.Events.FACTION_STANDING_CHANGED, changed)
+    end)
+end
+
+addon:RegisterWoWEvent("UPDATE_FACTION", function() OnStandingChanged() end)
+addon:RegisterWoWEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", OnStandingChanged)
+addon:RegisterWoWEvent("MAJOR_FACTION_UNLOCKED", OnStandingChanged)
