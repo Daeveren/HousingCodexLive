@@ -74,7 +74,7 @@ local function FormatDropSourceText(category, sourceName)
     local categoryInfo = SOURCE_CATEGORY_INFO[category]
     local label = categoryInfo and categoryInfo.labelKey and L[categoryInfo.labelKey]
     if label and label ~= "" then
-        return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. displayName
+        return SOURCE_PREFIX_COLOR .. label .. L["LABEL_SEPARATOR"] .. COLOR_RESET .. displayName
     end
 
     return displayName
@@ -203,9 +203,9 @@ function addon:BuildDropIndex()
         end
 
         -- Sort sources alphabetically within each category
-        table.sort(self.dropHierarchy[category].sources, function(a, b)
-            return (addon:GetLocalizedSourceName(a.sourceName) or "") < (addon:GetLocalizedSourceName(b.sourceName) or "")
-        end)
+        self:SortByName(self.dropHierarchy[category].sources,
+            function(source) return addon:GetLocalizedSourceName(source.sourceName) end,
+            function(source) return source.sourceName end)
 
         -- Remove empty categories after filtering
         if #self.dropHierarchy[category].sources == 0 then
@@ -244,20 +244,7 @@ function addon:GetDropCategoryCollectionProgress(category)
     local cached = self.dropCategoryProgressCache[category]
     if cached then return cached.owned, cached.total end
 
-    local owned, total = 0, 0
-    local seenDecorIds = {}
-    for _, source in ipairs(self:GetDropsForCategory(category)) do
-        for _, decorId in ipairs(source.decorIds or {}) do
-            if not seenDecorIds[decorId] and self:ShouldDisplayDecor(decorId) then
-                seenDecorIds[decorId] = true
-                total = total + 1
-                if self:IsDecorCollected(decorId) then
-                    owned = owned + 1
-                end
-            end
-        end
-    end
-
+    local owned, total = self:CountOwnedInSources(self:GetDropsForCategory(category))
     self.dropCategoryProgressCache[category] = { owned = owned, total = total }
     return owned, total
 end
@@ -267,19 +254,11 @@ function addon:GetDropUniqueCollectionProgress()
     if cached then return cached.owned, cached.total end
 
     local owned, total = 0, 0
-    local seenDecorIds = {}
+    local seen = {}
     for _, category in ipairs(self:GetSortedDropCategories()) do
-        for _, source in ipairs(self:GetDropsForCategory(category)) do
-            for _, decorId in ipairs(source.decorIds or {}) do
-                if not seenDecorIds[decorId] and self:ShouldDisplayDecor(decorId) then
-                    seenDecorIds[decorId] = true
-                    total = total + 1
-                    if self:IsDecorCollected(decorId) then
-                        owned = owned + 1
-                    end
-                end
-            end
-        end
+        local catOwned, catTotal = self:CountOwnedInSources(self:GetDropsForCategory(category), seen)
+        owned = owned + catOwned
+        total = total + catTotal
     end
 
     self.dropUniqueProgressCache = { owned = owned, total = total }
@@ -308,7 +287,26 @@ addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKin
     end
 end)
 
+-- Where boss names come from the client (Locales/GameStrings.lua), it may not know them yet when
+-- this file loads. Builds the source texts again and replaces the ones records already copied.
+local function RefreshJournalSourceTexts()
+    local previous = addon.decorDropSourceText or {}
+    addon.decorDropSourceText = {}
+    addon.dropSourceLookupBuilt = false
+    addon:BuildDropSourceLookup()
+    for decorId, oldText in pairs(previous) do
+        local newText = addon.decorDropSourceText[decorId]
+        for _, record in ipairs({ addon.decorRecords[decorId] or {}, addon.fallbackRecords[decorId] or {} }) do
+            if record.sourceText == oldText and newText ~= oldText then
+                record.sourceText = newText
+                addon.byWordIndexBuilt = false
+            end
+        end
+    end
+end
+
 addon:RegisterInternalEvent("DATA_LOADED", function()
+    if addon.GetJournalSourceName then RefreshJournalSourceTexts() end
     addon:BuildDropSourceLookup()
     addon:ResolveDropShopRecords()
     ResolvePricedDrops()

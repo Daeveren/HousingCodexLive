@@ -269,7 +269,7 @@ end
 
 local function FormatSourceLine(label, value)
     if not label or label == "" or not value or value == "" then return nil end
-    return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. value
+    return SOURCE_PREFIX_COLOR .. label .. addon.L["LABEL_SEPARATOR"] .. COLOR_RESET .. value
 end
 
 -- "Collected: <date>" for owned decor, or nil. Only 12.2 fills firstCollectedAt. Blizzard

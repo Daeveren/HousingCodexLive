@@ -130,23 +130,6 @@ local function GetPreviewSize()
     return RoundMin(PREVIEW_SIZE * scale)
 end
 
--- Helper: place a map pin for a vendor NPC
-local function PlaceVendorWaypoint(npcId, npcName)
-    local L = addon.L
-    npcName = addon:GetLocalizedNPCName(npcId, npcName)
-    local point, locData, errorKey = addon.VendorsTab:GetVendorTrackPoint(npcId)
-    if not point then
-        addon:Print(L[errorKey or "VENDOR_NO_LOCATION"])
-        return
-    end
-
-    if not addon.Waypoints:Set(locData.uiMapId, locData.x / 100, locData.y / 100, npcName or L["VENDOR_FALLBACK_NAME"]) then
-        return
-    end
-
-    addon:Print(string.format(L["VENDOR_WAYPOINT_SET"], npcName or L["VENDOR_FALLBACK_NAME"]))
-end
-
 -- Helper: schedule update for current world map zone
 local function ScheduleMapUpdate()
     local mapID = WorldMapFrame:GetMapID()
@@ -374,7 +357,7 @@ local function CreateOverlayFrame()
                 else
                     if self.categoryKey ~= "vendors" or not self.sourceId then return end
                     if button == "LeftButton" then
-                        PlaceVendorWaypoint(self.sourceId, self.sourceName)
+                        addon.VendorsTab:SetWaypoint(self.sourceId, self.sourceName, nil, true)
                     elseif button == "RightButton" then
                         if InCombatLockdown() then
                             addon:Print(addon.L["COMBAT_LOCKDOWN_MESSAGE"])
@@ -949,7 +932,11 @@ end
 
 -- Deferred init: wait for DATA_LOADED + WorldMapFrame availability
 addon:RegisterInternalEvent("DATA_LOADED", function()
-    if initialized then return end
+    if initialized then
+        -- /hc retry: a refresh that ran while the data was gone hid the panel
+        C_Timer.After(0, SyncWithMap)
+        return
+    end
 
     if WorldMapFrame and WorldMapFrame.ScrollContainer then
         InitializeOverlay()

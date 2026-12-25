@@ -15,6 +15,61 @@ setmetatable(addon.L, {
     end,
 })
 
+--------------------------------------------------------------------------------
+-- Alphabetical order of displayed names
+-- Plain string comparison puts accented and lowercase letters after Z and orders
+-- Chinese by character code, so lists compare the client's own collation keys.
+--------------------------------------------------------------------------------
+
+-- Returns item -> comparable key. Keys of one call share one scheme: compare them only
+-- with each other. getName runs once per item, so a name arriving late cannot change
+-- the order halfway through a sort.
+function addon:GetNameSortKeys(items, getName)
+    local names = {}
+    for _, item in ipairs(items) do
+        names[item] = string.gsub(getName(item) or "", '"', "")
+    end
+
+    if C_Intl and C_Intl.GetSortKey then
+        local keys = {}
+        for item, name in pairs(names) do
+            local key = name == "" and "" or C_Intl.GetSortKey(name, Enum.CollationStrength.Tertiary)
+            if not key then
+                keys = nil
+                break
+            end
+            keys[item] = key
+        end
+        if keys then return keys end
+    end
+
+    for item, name in pairs(names) do
+        names[item] = self:NormalizeSearchText(name)
+    end
+    return names
+end
+
+-- Sorts items in place by displayed name; getTie returns a unique value for equal names.
+function addon:SortByName(items, getName, getTie)
+    if #items < 2 then return end
+    local keys = self:GetNameSortKeys(items, getName)
+    table.sort(items, function(a, b)
+        if keys[a] ~= keys[b] then return keys[a] < keys[b] end
+        return getTie(a) < getTie(b)
+    end)
+end
+
+-- L key -> the English label Locales/GameStrings.lua replaced with the game's own
+addon.englishLabels = {}
+
+-- Whether a label holds the normalized search text, as shown or in the English it replaced
+function addon:LabelMatchesSearch(key, searchText)
+    if not key then return false end
+    if self:NormalizeSearchText(self.L[key]):find(searchText, 1, true) then return true end
+    local english = self.englishLabels[key]
+    return english ~= nil and self:NormalizeSearchText(english):find(searchText, 1, true) ~= nil
+end
+
 -- Game entity name overrides for non-English clients (drop sources, vendor names, etc.)
 -- Populated by locale files (e.g., frFR.lua). English fallback is the original name.
 addon.sourceNameLocale = {}
@@ -25,7 +80,9 @@ addon.questTitleLocale = {}
 
 function addon:GetLocalizedSourceName(name)
     if not name then return name end
-    return self.sourceNameLocale[name] or name
+    -- GetJournalSourceName exists only in languages without a translation file (GameStrings.lua)
+    return self.GetJournalSourceName and self:GetJournalSourceName(name)
+        or self.sourceNameLocale[name] or name
 end
 
 -- Vendor fallback category localization
@@ -41,8 +98,25 @@ local VENDOR_CAT_KEYS = {
     ["Uncategorized"] = "VENDOR_CAT_UNCATEGORIZED",
 }
 
+-- The housing catalog's own categories, whose names come first
+-- Source: the client's DecorCategory table, build 12.1.7.71586
+local VENDOR_CATEGORY_IDS = {
+    ["Accents"] = 3,
+    ["Functional"] = 5,
+    ["Furnishings"] = 1,
+    ["Lighting"] = 4,
+    ["Miscellaneous"] = 8,
+    ["Nature"] = 6,
+    ["Structural"] = 2,
+}
+
 function addon:GetLocalizedCategory(englishCategory)
     if not englishCategory then return englishCategory end
+
+    local categoryID = VENDOR_CATEGORY_IDS[englishCategory]
+    local info = categoryID and self:GetCategoryInfo(categoryID)
+    if info and info.name and info.name ~= "" then return info.name end
+
     local key = VENDOR_CAT_KEYS[englishCategory]
     return key and self.L[key] or englishCategory
 end
@@ -333,9 +407,10 @@ end
 
 --------------------------------------------------------------------------------
 -- Zone name localization
--- Resolves English scraper zone names to locale-aware names via C_Map.GetMapInfo.
--- Two mapID sources: vendorZoneToMapId (dynamic, from NPCLocationData) and
--- ZONE_TO_MAP_ID (static, for quest-only zones with no vendor NPC data).
+-- Resolves English scraper zone names to locale-aware names. The name comes from, in order:
+-- ZONE_AREA_ID (places without a map of their own), ZONE_NAME_MAP_ID (zones whose vendors
+-- stand on another map), then GetMapIdForZone: vendorZoneToMapId (dynamic, from
+-- NPCLocationData) and ZONE_TO_MAP_ID (static, for quest-only zones with no vendor NPC data).
 -- Works for all tabs (quests, vendors, zone overlay).
 --
 -- Only positive results are cached. Negative results are NOT cached so that
@@ -378,11 +453,30 @@ local ZONE_TO_MAP_ID = {
     ["Zuldazar"] = 862,
 }
 
--- areaIDs for zones without uiMapIDs (used with C_Map.GetAreaInfo for localization)
--- Source: Wowhead AreaTable DBC entries
+-- Maps that carry the zone's own name where vendorZoneToMapId holds a neighbouring map, a
+-- sub-map or none. Only the displayed name uses them: vendor and quest placement keep
+-- GetMapIdForZone. Source: the client's UiMap table, build 12.1.7.71586
+local ZONE_NAME_MAP_ID = {
+    ["Darnassus"] = 89,
+    ["Harandar"] = 2413,        -- vendors also on The Den (2576)
+    ["Ironforge"] = 87,         -- vendors also on Dun Morogh (27)
+    ["Jade Forest"] = 371,
+    ["Ohn'ahran Plains"] = 2023,
+    ["The Vindicaar"] = 831,
+    ["Thunder Totem"] = 750,
+}
+
+-- areaIDs for zones without a uiMapID of their own (used with C_Map.GetAreaInfo for localization)
+-- Source: the client's AreaTable, build 12.1.7.71586
 local ZONE_AREA_ID = {
-    ["The Great Sea"] = 9800,
+    ["Bizmo's Brawlpub"] = 6618,
+    ["Liberation of Undermine"] = 15522,
     ["Manaforge Omega"] = 16178,
+    ["Masters' Perch"] = 15958,
+    ["Port of Zandalar"] = 8665,
+    ["Shal'Aran"] = 7928,
+    ["The Fel Hammer"] = 7749,
+    ["The Great Sea"] = 9800,
     ["Uldaman"] = 16911, -- Synthesis Scrap scenario, not the dungeon
 }
 
@@ -399,45 +493,38 @@ local function getLocalizedNameFromMapId(mapId)
     return mapInfo and mapInfo.name
 end
 
+-- The client's name for one place, or nil
+local function GetPlaceName(zoneName)
+    local areaID = ZONE_AREA_ID[zoneName]
+    local areaName = areaID and C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(areaID)
+    if areaName and areaName ~= "" then return areaName end
+    return getLocalizedNameFromMapId(ZONE_NAME_MAP_ID[zoneName] or addon:GetMapIdForZone(zoneName))
+end
+
 function addon:GetLocalizedZoneName(englishZoneName)
     if not englishZoneName then return englishZoneName end
 
     local cached = zoneNameCache[englishZoneName]
     if cached then return cached end
 
-    -- Try direct mapID lookup
-    local localizedName = getLocalizedNameFromMapId(self:GetMapIdForZone(englishZoneName))
-    if localizedName then
-        zoneNameCache[englishZoneName] = localizedName
-        return localizedName
-    end
-
-    -- For compound names like "Mudsprocket, Dustwallow Marsh" or "The Bazaar, Silvermoon City",
-    -- try localizing both the parent zone (after the last comma) and the subzone prefix
+    -- Compound names like "Port of Zandalar, Dazar'alor" name both places. A vendor there
+    -- only knows the map it stands on, so the two parts come before the whole name, and
+    -- nothing is cached while one of them is missing.
+    local localizedName
     local prefix, parentZone = englishZoneName:match("^(.+),%s*([^,]+)$")
-    if parentZone then
-        local localizedParent = getLocalizedNameFromMapId(self:GetMapIdForZone(parentZone))
-        local localizedPrefix = getLocalizedNameFromMapId(self:GetMapIdForZone(prefix))
-        if localizedParent then
-            local displayPrefix = localizedPrefix or prefix
-            local localized = displayPrefix .. ", " .. localizedParent
-            zoneNameCache[englishZoneName] = localized
-            return localized
-        end
-    end
-
-    -- Try areaID lookup for zones without uiMapIDs
-    local areaID = ZONE_AREA_ID[englishZoneName]
-    if areaID and C_Map and C_Map.GetAreaInfo then
-        local areaName = C_Map.GetAreaInfo(areaID)
-        if areaName and areaName ~= "" then
-            zoneNameCache[englishZoneName] = areaName
-            return areaName
-        end
+    if prefix then
+        local prefixName, parentName = GetPlaceName(prefix), GetPlaceName(parentZone)
+        if not parentName then return GetPlaceName(englishZoneName) or englishZoneName end
+        if not prefixName then return prefix .. ", " .. parentName end
+        localizedName = prefixName .. ", " .. parentName
+    else
+        localizedName = GetPlaceName(englishZoneName)
     end
 
     -- No localization available -- return English name without caching
-    return englishZoneName
+    if not localizedName then return englishZoneName end
+    zoneNameCache[englishZoneName] = localizedName
+    return localizedName
 end
 
 --------------------------------------------------------------------------------
@@ -464,23 +551,22 @@ local PROFESSION_SKILL_LINE_IDS = {
 
 local professionNameCache = {}  -- englishName -> localized name (positive only)
 
+local function GetSkillLineDisplayName(skillLineID)
+    if not (skillLineID and C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName) then return nil end
+    local displayName = C_TradeSkillUI.GetTradeSkillDisplayName(skillLineID)
+    return displayName ~= "" and displayName or nil
+end
+
 function addon:GetLocalizedProfessionName(englishName)
     if not englishName then return englishName end
 
     local cached = professionNameCache[englishName]
     if cached then return cached end
 
-    local skillLineID = PROFESSION_SKILL_LINE_IDS[englishName]
-    if skillLineID and C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName then
-        local displayName = C_TradeSkillUI.GetTradeSkillDisplayName(skillLineID)
-        if displayName and displayName ~= "" then
-            professionNameCache[englishName] = displayName
-            return displayName
-        end
-    end
-
-    -- No localization available -- return English name without caching
-    return englishName
+    -- Without a localized name, return the English one uncached
+    local displayName = GetSkillLineDisplayName(PROFESSION_SKILL_LINE_IDS[englishName])
+    professionNameCache[englishName] = displayName
+    return displayName or englishName
 end
 
 --------------------------------------------------------------------------------
@@ -517,52 +603,65 @@ end
 
 --------------------------------------------------------------------------------
 -- Skill-line label localization
--- Expansion-prefixed skill lines (e.g., "Classic Alchemy", "Midnight Cooking")
--- come from scraped English data. We split the prefix and profession, localize
--- each separately, then recombine.
+-- Expansion-prefixed skill lines (e.g., "Khaz Algar Alchemy", "Midnight Cooking")
+-- come from scraped English data. The client has a name for each of them; when it
+-- gives none, the label is the expansion's name and the profession's name.
 --------------------------------------------------------------------------------
-local SKILL_LINE_EXPANSION_PREFIXES = {
-    ["Classic"]            = "EXPANSION_CLASSIC",
-    ["Outland"]            = "EXPANSION_TBC",
-    ["Northrend"]          = "EXPANSION_WRATH",
-    ["Cataclysm"]          = "EXPANSION_CATA",
-    ["Pandaria"]           = "EXPANSION_MOP",
-    ["Draenor"]            = "EXPANSION_WOD",
-    ["Legion"]             = "EXPANSION_LEGION",
-    ["Battle for Azeroth"] = "EXPANSION_BFA",
-    ["Shadowlands"]        = "EXPANSION_SL",
-    ["Dragon Isles"]       = "EXPANSION_DF",
-    ["Khaz Algar"]         = "EXPANSION_TWW",
-    ["Midnight"]           = "EXPANSION_MIDNIGHT",
+local SKILL_LINE_EXPANSIONS = {
+    { prefix = "Classic ",            key = "EXPANSION_CLASSIC" },
+    { prefix = "Outland ",            key = "EXPANSION_TBC" },
+    { prefix = "Northrend ",          key = "EXPANSION_WRATH" },
+    { prefix = "Cataclysm ",          key = "EXPANSION_CATA" },
+    { prefix = "Pandaria ",           key = "EXPANSION_MOP" },
+    { prefix = "Draenor ",            key = "EXPANSION_WOD" },
+    { prefix = "Legion ",             key = "EXPANSION_LEGION" },
+    { prefix = "Battle for Azeroth ", key = "EXPANSION_BFA" },
+    { prefix = "Shadowlands ",        key = "EXPANSION_SL" },
+    { prefix = "Dragon Isles ",       key = "EXPANSION_DF" },
+    { prefix = "Khaz Algar ",         key = "EXPANSION_TWW" },
+    { prefix = "Midnight ",           key = "EXPANSION_MIDNIGHT" },
 }
 
-local skillLineCache = {}
+-- Skill line of each expansion, in the order above
+-- Source: the client's SkillLine table, build 12.1.7.71586
+local EXPANSION_SKILL_LINE_IDS = {
+    ["Alchemy"]        = { 2485, 2484, 2483, 2482, 2481, 2480, 2479, 2478, 2750, 2823, 2871, 2906 },
+    ["Blacksmithing"]  = { 2477, 2476, 2475, 2474, 2473, 2472, 2454, 2437, 2751, 2822, 2872, 2907 },
+    ["Cooking"]        = { 2548, 2547, 2546, 2545, 2544, 2543, 2542, 2541, 2752, 2824, 2873, 2908 },
+    ["Enchanting"]     = { 2494, 2493, 2492, 2491, 2489, 2488, 2487, 2486, 2753, 2825, 2874, 2909 },
+    ["Engineering"]    = { 2506, 2505, 2504, 2503, 2502, 2501, 2500, 2499, 2755, 2827, 2875, 2910 },
+    ["Inscription"]    = { 2514, 2513, 2512, 2511, 2510, 2509, 2508, 2507, 2756, 2828, 2878, 2913 },
+    ["Jewelcrafting"]  = { 2524, 2523, 2522, 2521, 2520, 2519, 2518, 2517, 2757, 2829, 2879, 2914 },
+    ["Leatherworking"] = { 2532, 2531, 2530, 2529, 2528, 2527, 2526, 2525, 2758, 2830, 2880, 2915 },
+    ["Tailoring"]      = { 2540, 2539, 2538, 2537, 2536, 2535, 2534, 2533, 2759, 2831, 2883, 2918 },
+}
 
+local skillLineCache = {}  -- englishSkillLine -> the client's name (positive only)
+
+-- Returns the displayed name, and the "expansion profession" form players may search for,
+-- with the expansion as shown and in the English it replaced.
 function addon:GetLocalizedSkillLine(englishSkillLine)
     if not englishSkillLine then return englishSkillLine end
 
-    local cached = skillLineCache[englishSkillLine]
-    if cached then return cached end
-
-    for prefix, locKey in pairs(SKILL_LINE_EXPANSION_PREFIXES) do
-        if englishSkillLine:sub(1, #prefix) == prefix then
-            local professionPart = englishSkillLine:sub(#prefix + 2)  -- skip prefix + space
-            if professionPart ~= "" then
-                local localizedExpansion = self.L[locKey]
-                local localizedProfession = self:GetLocalizedProfessionName(professionPart)
-                local result = localizedExpansion .. " " .. localizedProfession
-                skillLineCache[englishSkillLine] = result
-                return result
+    for index, expansion in ipairs(SKILL_LINE_EXPANSIONS) do
+        local profession = englishSkillLine:sub(#expansion.prefix + 1)
+        if profession ~= "" and englishSkillLine:sub(1, #expansion.prefix) == expansion.prefix then
+            local professionName = self:GetLocalizedProfessionName(profession)
+            local combined = self.L[expansion.key] .. " " .. professionName
+            local name = skillLineCache[englishSkillLine]
+            if not name then
+                local skillLineIDs = EXPANSION_SKILL_LINE_IDS[profession]
+                name = GetSkillLineDisplayName(skillLineIDs and skillLineIDs[index])
+                -- The bare profession name would hide which expansion the recipe is from
+                if name == professionName then name = nil end
+                skillLineCache[englishSkillLine] = name
             end
+            local english = self.englishLabels[expansion.key]
+            return name or combined, english and combined .. "\n" .. english .. " " .. professionName or combined
         end
     end
 
-    -- Unprefixed skill line (e.g., "Junkyard Tinkering") — try profession name lookup
-    local localizedName = self:GetLocalizedProfessionName(englishSkillLine)
-    if localizedName ~= englishSkillLine then
-        skillLineCache[englishSkillLine] = localizedName
-        return localizedName
-    end
-
-    return englishSkillLine
+    -- Unprefixed skill line (e.g., "Junkyard Tinkering")
+    local name = self:GetLocalizedProfessionName(englishSkillLine)
+    return name, name
 end

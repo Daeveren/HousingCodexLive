@@ -245,7 +245,8 @@ function TabBaseMixin:CreateStandardToolbar(parent, config)
     end
 
     filterContainer:SetWidth(xOffset - 4)
-    self:SetCompletionFilter("all")
+    -- Highlight only: Show() applies the saved filter, which SetCompletionFilter would overwrite here
+    self.filterButtons.all:SetActive(true)
 
     toolbar:SetScript("OnSizeChanged", function(_, width)
         self:UpdateToolbarLayout(width)
@@ -1064,10 +1065,7 @@ function TabBaseMixin:SourceMatchesSearch(sourceData, searchText, category)
     end
 
     local catInfo = self.cfg.getCategoryInfo(category)
-    if catInfo then
-        local catLabel = addon:NormalizeSearchText(addon.L[catInfo.labelKey] or "")
-        if catLabel:find(searchText, 1, true) then return true end
-    end
+    if catInfo and addon:LabelMatchesSearch(catInfo.labelKey, searchText) then return true end
 
     for _, decorId in ipairs(sourceData.decorIds or {}) do
         if DecorMatchesSearch(decorId, searchText) then

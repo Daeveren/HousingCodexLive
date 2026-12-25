@@ -18,7 +18,6 @@ Filters.showPromoOnly = false
 Filters.hideShopItems = false
 Filters.currencyFilter = {}
 Filters.addedPatchFilter = {}
-Filters.initialized = false
 Filters.decorCurrencyKeys = nil
 Filters.currencyFilterKeys = nil
 Filters.currencyFilterKeySet = nil
@@ -28,30 +27,6 @@ local FILTER_CURRENCY_GOLD_KEY = addon.CONSTANTS.VENDOR_CURRENCY_GOLD_KEY
 
 -- Valid states for trackable filter
 local TRACKABLE_STATES = { all = true, trackable = true, not_trackable = true }
-
-function Filters:Initialize()
-    if self.initialized then return end
-
-    local filters = addon.db and addon.db.browser and addon.db.browser.filters
-    if filters then
-        -- Load saved state (both can be true/false independently)
-        if filters.showCollected ~= nil then
-            self.showCollected = filters.showCollected
-        end
-        if filters.showUncollected ~= nil then
-            self.showUncollected = filters.showUncollected
-        end
-        self.trackableState = filters.trackableState or "all"
-        self.showWishlistOnly = filters.showWishlistOnly or false
-        self.showPlacedOnly = filters.showPlacedOnly or false
-        self.showPromoOnly = filters.showPromoOnly or false
-        self.hideShopItems = filters.hideShopItems or false
-        self.currencyFilter = type(filters.currencyFilter) == "table" and filters.currencyFilter or {}
-    end
-
-    self.initialized = true
-    addon:Debug("Filters initialized, collected: " .. tostring(self.showCollected) .. ", uncollected: " .. tostring(self.showUncollected) .. ", trackable: " .. self.trackableState .. ", wishlist: " .. tostring(self.showWishlistOnly))
-end
 
 --------------------------------------------------------------------------------
 -- Collection Filter
@@ -368,9 +343,9 @@ function Filters:GetCurrencyFilterOptions()
         })
     end
 
-    table.sort(options, function(a, b)
-        return strlower(a.label) < strlower(b.label)
-    end)
+    addon:SortByName(options,
+        function(option) return option.label end,
+        function(option) return option.key end)
     return options
 end
 
@@ -604,16 +579,16 @@ end
 
 -- Restore filter state from SavedVariables (called after searcher ready)
 function Filters:RestoreState()
+    -- The filter menu and the tag restore below need the tag groups
+    if addon.FilterBar then
+        addon.FilterBar:Initialize()
+    end
+
     if not addon.db or not addon.db.browser or not addon.db.browser.filters then return end
 
     local db = addon.db.browser.filters
     local searcher = addon.catalogSearcher
     local restoredHideShopItems = db.hideShopItems == true
-
-    -- Ensure FilterBar is initialized before tag restore (Filters loads before FilterBar in TOC)
-    if addon.FilterBar then
-        addon.FilterBar:Initialize()
-    end
 
     addon:WithSearcherBatchUpdate("RestoreState", function()
         -- Restore collection filters (can be combined)
@@ -629,9 +604,6 @@ function Filters:RestoreState()
             searcher:SetCollected(self.showCollected)
             searcher:SetUncollected(self.showUncollected)
         end
-
-        -- Restore trackable state
-        self:SetTrackableState(db.trackableState or "all")
 
         -- Restore wishlist-only filter
         self.showWishlistOnly = db.showWishlistOnly or false
@@ -677,6 +649,9 @@ function Filters:RestoreState()
                 end
             end
         end
+
+        -- Last, because it fires FILTER_CHANGED and the grid reads all of the above then
+        self:SetTrackableState(db.trackableState or "all")
     end)
 
     -- Earlier DATA_LOADED listeners (for example LDB) can compute visible-count
@@ -705,7 +680,6 @@ function Filters:ResetAllFilters(options)
             end
         end
 
-        -- Placed-only exists outside FilterBar, so ResetAllFilters owns it.
         self:SetPlacedOnly(false)
 
         -- Reset category/subcategory filters
@@ -717,31 +691,29 @@ function Filters:ResetAllFilters(options)
             addon.catalogSearcher:SetFilteredSubcategoryID(nil)
         end
 
-        -- Reset FilterBar-owned filters and tags when available. Keep the full
-        -- fallback so early/manual callers do not lose the shared filter reset.
-        if addon.FilterBar and addon.catalogSearcher then
-            addon.FilterBar:ResetToDefault(options)
-        else
-            self:SetCollectionDirect(true, true)
-            self:SetTrackableState("all")
-            self:SetWishlistOnly(false)
-            self:SetPromoOnly(false)
-            if not options.preserveGlobalVisibility then
-                self:SetHideShopItems(false)
-            end
-            self:ClearCurrencyFilter(true)
-            self:SetAllAddedPatchesEnabled(true, true)
+        self:SetCollectionDirect(true, true)
+        self:SetWishlistOnly(false)
+        self:SetPromoOnly(false)
+        if not options.preserveGlobalVisibility then
+            self:SetHideShopItems(false)
+        end
+        self:ClearCurrencyFilter(true)
+        self:SetAllAddedPatchesEnabled(true, true)
 
-            if addon.catalogSearcher then
-                addon.catalogSearcher:SetCustomizableOnly(false)
-                addon.catalogSearcher:SetAllowedIndoors(true)
-                addon.catalogSearcher:SetAllowedOutdoors(true)
-                addon.catalogSearcher:SetFirstAcquisitionBonusOnly(false)
-                if addon:SupportsBuyableFilter(addon.catalogSearcher) then
-                    addon.catalogSearcher:SetBuyFromUIOnly(false)
-                end
+        local searcher = addon.catalogSearcher
+        if searcher then
+            searcher:SetCustomizableOnly(false)
+            searcher:SetAllowedIndoors(true)
+            searcher:SetAllowedOutdoors(true)
+            searcher:SetFirstAcquisitionBonusOnly(false)
+            if addon:SupportsBuyableFilter(searcher) then searcher:SetBuyFromUIOnly(false) end
+            for _, tagGroup in ipairs(addon.FilterBar and addon.FilterBar.tagGroups or {}) do
+                searcher:SetAllInFilterTagGroup(tagGroup.groupID, true)
             end
         end
+
+        -- Last, because it fires FILTER_CHANGED and the grid reads all of the above then
+        self:SetTrackableState("all")
     end)
 
     -- Save the reset state
@@ -765,7 +737,5 @@ end
 
 -- Apply saved filters after data loads
 addon:RegisterInternalEvent("DATA_LOADED", function()
-    Filters:Initialize()
-    -- Restore full filter state (includes collection filter)
     Filters:RestoreState()
 end)

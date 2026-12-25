@@ -13,7 +13,6 @@ local CATEGORY_PANEL_WIDTH = CONSTS.HIERARCHY_PANEL_WIDTH
 local HIERARCHY_PADDING = CONSTS.HIERARCHY_PADDING
 local ROW_HEIGHT = CONSTS.HIERARCHY_ROW_HEIGHT
 local WISHLIST_STAR_SIZE = CONSTS.WISHLIST_STAR_SIZE_HIERARCHY
-local CATEGORY_BUTTON_HEIGHT = CONSTS.HIERARCHY_HEADER_HEIGHT
 
 -- Category IDs are used for logic, GetCategoryInfo(id) gets localized names for display
 
@@ -154,7 +153,6 @@ local function SetupAchievementRow(self, frame, elementData)
 end
 addon.AchievementsTab = {}
 local AchievementsTab = addon.AchievementsTab
-local VALID_FILTERS = { all = true, incomplete = true, complete = true }
 
 -- Apply shared mixin for common tab functionality
 Mixin(AchievementsTab, addon.TabBaseMixin)
@@ -271,6 +269,7 @@ end
 local function GetAchievementsDB()
     return addon.db and addon.db.browser and addon.db.browser.achievements
 end
+AchievementsTab.GetDB = GetAchievementsDB
 
 -- UI elements
 AchievementsTab.frame = nil
@@ -352,16 +351,6 @@ function AchievementsTab:Show()
     self:SetCompletionFilter(saved and saved.completionFilter or "all", skipRefresh)
 end
 
-function AchievementsTab:Hide()
-    if self.frame then
-        self.frame:Hide()
-    end
-end
-
-function AchievementsTab:IsShown()
-    return self.frame and self.frame:IsShown()
-end
-
 --------------------------------------------------------------------------------
 -- Toolbar
 --------------------------------------------------------------------------------
@@ -389,18 +378,6 @@ function AchievementsTab:RefreshDisplay()
     end
 end
 
-function AchievementsTab:SetCompletionFilter(filterKey, skipRefresh)
-    if not VALID_FILTERS[filterKey] then filterKey = "all" end
-    for key, btn in pairs(self.filterButtons) do
-        btn:SetActive(key == filterKey)
-    end
-    local db = GetAchievementsDB()
-    if db then db.completionFilter = filterKey end
-    if not skipRefresh then
-        self:RefreshDisplay()
-    end
-end
-
 function AchievementsTab:NavigateFromProgress(categoryId, filter)
     if self.searchBox then
         self.searchBox:SetText("")
@@ -414,30 +391,9 @@ function AchievementsTab:NavigateFromProgress(categoryId, filter)
     end
 end
 
-function AchievementsTab:GetCompletionFilter()
-    local db = GetAchievementsDB()
-    return db and db.completionFilter or "all"
-end
-
-function AchievementsTab:OnSearchTextChanged(text)
-    self:RefreshDisplay()
-end
-
 --------------------------------------------------------------------------------
 -- Category Panel (Left Column)
 --------------------------------------------------------------------------------
-
-function AchievementsTab:CreateCategoryPanel(parent)
-    self:CreateHierarchyPanel(parent, {
-        panelKey        = "categoryPanel",
-        scrollBoxKey    = "categoryScrollBox",
-        dataProviderKey = "categoryDataProvider",
-        elementExtent   = CATEGORY_BUTTON_HEIGHT,
-        setupFn         = function(frame, elementData)
-            self:SetupCategoryButton(frame, elementData)
-        end,
-    })
-end
 
 function AchievementsTab:SetupCategoryButton(frame, elementData)
     -- One-time frame setup

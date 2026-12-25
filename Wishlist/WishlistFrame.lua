@@ -344,14 +344,6 @@ local function GetColumnCount(container, tileSize)
 end
 
 local SOURCE_ORDER = { "VENDORS", "QUESTS", "ACHIEVEMENTS", "DROPS", "PROFESSIONS", "OTHER" }
-local SOURCE_LABEL_KEYS = {
-    VENDORS = "PROGRESS_SOURCE_VENDORS",
-    QUESTS = "PROGRESS_SOURCE_QUESTS",
-    ACHIEVEMENTS = "PROGRESS_SOURCE_ACHIEVEMENTS",
-    DROPS = "PROGRESS_SOURCE_DROPS",
-    PROFESSIONS = "PROGRESS_SOURCE_PROFESSIONS",
-    OTHER = "WISHLIST_GROUP_OTHER",
-}
 
 function WishlistFrame:OnSearchTextChanged(text)
     self:CancelSearchDebounce()
@@ -487,6 +479,7 @@ end
 function WishlistFrame:ResetTile(tile)
     if tile.icon then
         tile.icon:SetTexture(nil)
+        tile.icon:ResetTexCoord()
         tile.icon:Show()
     end
     if tile.modelScene then
@@ -787,17 +780,12 @@ function WishlistFrame:CreateResizeHandle()
 end
 
 function WishlistFrame:SetupESCHandling()
-    local frame = self.frame
+    addon:SetupEscapeClose(self.frame, function() WishlistFrame:Hide() end)
 
-    frame:SetScript("OnKeyDown", function(f, key)
-        if key == "ESCAPE" then
-            f:SetPropagateKeyboardInput(false)
-            WishlistFrame:Hide()
-        else
-            f:SetPropagateKeyboardInput(true)
-        end
+    -- Escape in combat hides the frame without WishlistFrame:Hide()
+    self.frame:HookScript("OnHide", function(f)
+        if not f:IsShown() then WishlistFrame:CancelTimers() end
     end)
-    frame:EnableKeyboard(true)
 end
 
 --------------------------------------------------------------------------------
@@ -905,7 +893,7 @@ function WishlistFrame:BuildWishlistElements(recordIDs)
     for _, key in ipairs(SOURCE_ORDER) do
         local group = groups[key]
         if group and #group.ids > 0 then
-            local labelKey = SOURCE_LABEL_KEYS[key]
+            local labelKey = CONSTS.SOURCE_LABEL_KEYS[key] or "WISHLIST_GROUP_OTHER"
             elements[#elements + 1] = {
                 kind = "header",
                 name = L[labelKey] or labelKey,
@@ -940,13 +928,12 @@ function WishlistFrame:RefreshData()
         end
     end
 
-    table.sort(recordIDs, function(a, b)
-        local recA = addon:GetRecord(a)
-        local recB = addon:GetRecord(b)
-        local nameA = recA and recA.name or ""
-        local nameB = recB and recB.name or ""
-        return nameA < nameB
-    end)
+    addon:SortByName(recordIDs,
+        function(recordID)
+            local record = addon:GetRecord(recordID)
+            return record and record.name
+        end,
+        function(recordID) return recordID end)
 
     local isEmpty = #recordIDs == 0
     if self.emptyState then

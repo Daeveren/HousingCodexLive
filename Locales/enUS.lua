@@ -130,6 +130,7 @@ L["SOURCE_PROMOTIONAL"] = "Promotional"
 L["TOOLTIP_PROMO_DECOR"] = "Promotional decor item"
 L["TILE_BADGE_PROMO"] = "PROMO"
 L["UNKNOWN"] = "Unknown"
+L["LABEL_SEPARATOR"] = ": " -- between a label and its value; French starts with a no-break space
 
 -- Size names
 L["SIZE_TINY"] = "Tiny"

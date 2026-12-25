@@ -225,7 +225,6 @@ local function SetupQuestRow(self, frame, elementData)
 end
 addon.QuestsTab = {}
 QuestsTab = addon.QuestsTab
-local VALID_FILTERS = { all = true, incomplete = true, complete = true }
 
 -- Prefer Blizzard's full quest link when available, then use the client-supported
 -- bare quest hyperlink for catalogue quests that GetQuestLink has not cached. If
@@ -359,6 +358,7 @@ end
 local function GetQuestsDB()
     return addon.db and addon.db.browser and addon.db.browser.quests
 end
+QuestsTab.GetDB = GetQuestsDB
 
 -- Profiles written before selectedRecordID existed persist a quest with no reward ID.
 -- Adopt the quest's first visible reward so the restored row highlights instead of
@@ -366,12 +366,15 @@ end
 -- selection populates the preview on first hover/click, same as any other tab show.
 -- Called on show, once the index exists, and before visibility-triggered refreshes,
 -- because the tab can be restored before catalog data loads or while every reward is
--- hidden. For a shared reward, adapt only the displayed quest key to this
--- character. Keep the saved selection intact across faction changes.
+-- hidden. A saved reward decides the displayed quest key: a shared reward follows this
+-- character's faction, and a data update can move a reward to another quest ID. Keep the
+-- saved selection intact across faction changes. Without the index, a reward's second
+-- quest would look unknown and move to its first.
 local function NormalizeSavedQuestSelection(self)
-    if not self.selectedQuestID then return end
+    if not self.selectedQuestID or not addon.questIndexBuilt then return end
     if self.selectedRecordID then
-        self.selectedQuestID = addon:GetFactionQuestKey(self.selectedRecordID) or self.selectedQuestID
+        self.selectedQuestID = addon:GetQuestKeyForRecord(self.selectedRecordID, self.selectedQuestID)
+            or self.selectedQuestID
         return
     end
     local visibleRecords = addon:FilterVisibleDecorIds(addon:GetRecordsForQuest(self.selectedQuestID))
@@ -485,10 +488,6 @@ function QuestsTab:Hide()
     end
 end
 
-function QuestsTab:IsShown()
-    return self.frame and self.frame:IsShown()
-end
-
 --------------------------------------------------------------------------------
 -- Toolbar
 --------------------------------------------------------------------------------
@@ -514,27 +513,6 @@ function QuestsTab:RefreshDisplay()
     if not self:BuildExpansionDisplay(visibilityCache) then
         self:BuildZoneQuestDisplay(visibilityCache)
     end
-end
-
-function QuestsTab:SetCompletionFilter(filterKey, skipRefresh)
-    if not VALID_FILTERS[filterKey] then filterKey = "all" end
-    for key, btn in pairs(self.filterButtons) do
-        btn:SetActive(key == filterKey)
-    end
-    local db = GetQuestsDB()
-    if db then db.completionFilter = filterKey end
-    if not skipRefresh then
-        self:RefreshDisplay()
-    end
-end
-
-function QuestsTab:GetCompletionFilter()
-    local db = GetQuestsDB()
-    return db and db.completionFilter or "all"
-end
-
-function QuestsTab:OnSearchTextChanged(text)
-    self:RefreshDisplay()
 end
 
 --------------------------------------------------------------------------------
@@ -737,8 +715,7 @@ local function FilterQuestRecordsForSearch(questKey, visibleRecords, searchText,
     end
 
     -- Check expansion name
-    local expName = addon:NormalizeSearchText(addon.L[expansionKey] or expansionKey)
-    if expName:find(searchText, 1, true) then return visibleRecords end
+    if addon:LabelMatchesSearch(expansionKey, searchText) then return visibleRecords end
 
     -- Reward-name-only searches narrow multi-reward quests to exact matching rows.
     local matchingRecords = {}

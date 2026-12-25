@@ -184,7 +184,7 @@ local function FormatVendorSourceText(vendorName)
 
     local label = L["PROGRESS_SOURCE_VENDORS"]
     if label and label ~= "" then
-        return SOURCE_PREFIX_COLOR .. label .. ": " .. COLOR_RESET .. vendorName
+        return SOURCE_PREFIX_COLOR .. label .. L["LABEL_SEPARATOR"] .. COLOR_RESET .. vendorName
     end
 
     return vendorName
@@ -248,7 +248,7 @@ local function IsBetterVendorDecorDetails(candidate, current)
         return candidate.hasItemCost
     end
 
-    return (candidate.vendorName or "") < (current.vendorName or "")
+    return (candidate.nameKey or candidate.vendorName or "") < (current.nameKey or current.vendorName or "")
 end
 
 local function IsBetterVendorSource(candidateVendor, currentVendor, decorId)
@@ -368,6 +368,12 @@ function addon:GetAllVendorDecorDetails(decorId)
     local details = {}
     for _, vendorDetails in pairs(detailByNPC) do
         details[#details + 1] = vendorDetails
+    end
+    local nameKeys = self:GetNameSortKeys(details, function(vendorDetails)
+        return self:GetLocalizedNPCName(vendorDetails.npcId, vendorDetails.vendorName)
+    end)
+    for _, vendorDetails in ipairs(details) do
+        vendorDetails.nameKey = nameKeys[vendorDetails]
     end
     table.sort(details, IsBetterVendorDecorDetails)
 
@@ -744,9 +750,9 @@ function addon:GetSortedVendorZones(expansionKey)
     for zoneName in pairs(expData.zones) do
         table.insert(zones, zoneName)
     end
-    table.sort(zones, function(a, b)
-        return self:GetLocalizedZoneName(a) < self:GetLocalizedZoneName(b)
-    end)
+    self:SortByName(zones,
+        function(zoneName) return self:GetLocalizedZoneName(zoneName) end,
+        function(zoneName) return zoneName end)
     return zones
 end
 

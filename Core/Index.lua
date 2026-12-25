@@ -62,8 +62,13 @@ function addon:BuildCollectedIndex()
     self:Debug(string.format("Built collected index in %d ms", elapsedMs))
 end
 
--- Vendors whose localized name the client did not have when the index was built
+-- Vendors whose localized name the client did not have when it was last asked
 local unnamedVendors = {}
+
+local function AreNamesEnglish()
+    local locale = GetLocale()
+    return locale == "enUS" or locale == "enGB"
+end
 
 function addon:BuildWordIndex()
     if not self.dataLoaded then return end
@@ -111,6 +116,17 @@ function addon:BuildWordIndex()
         end
     end
 
+    -- Records without Blizzard's own source line carry the localized drop source
+    for _, sources in pairs(self.DropSourceData or {}) do
+        for _, source in ipairs(sources) do
+            if self:GetLocalizedSourceName(source.sourceName) ~= source.sourceName then
+                for _, decorId in ipairs(source.decorIds or {}) do
+                    AddText(decorId, source.sourceName)
+                end
+            end
+        end
+    end
+
     -- Vendor NPC names: typing a vendor name in Decor search surfaces every
     -- decor they sell (not just items whose sourceText happens to name them).
     -- VendorIndex registers an eager DATA_LOADED handler that builds the vendor
@@ -118,7 +134,7 @@ function addon:BuildWordIndex()
     -- time BuildWordIndex runs — whether on first load or /hc retry.
     wipe(unnamedVendors)
     if self.vendorIndexBuilt then
-        local namesAreEnglish = GetLocale() == "enUS" or GetLocale() == "enGB"
+        local namesAreEnglish = AreNamesEnglish()
         for npcId, vendorEntry in pairs(self.vendorIndex) do
             local localizedName
             if not namesAreEnglish then
@@ -197,6 +213,21 @@ function addon:RetryVendorNames()
     if announcingVendorNames then return end
     vendorNameAttempts = 0
     ScheduleVendorNameRetry()
+end
+
+local askedForAllVendorNames = false
+
+-- For a list that shows vendor names. The first call asks for every vendor's name; from then
+-- on unnamedVendors holds the ones still missing.
+function addon:RequestVendorNames()
+    if not self.vendorIndexBuilt or AreNamesEnglish() then return end
+    if not askedForAllVendorNames then
+        askedForAllVendorNames = true
+        for npcId in pairs(self.vendorIndex) do
+            if not self:GetLocalizedNPCName(npcId) then unnamedVendors[npcId] = true end
+        end
+    end
+    self:RetryVendorNames()
 end
 
 -- An exact patch version such as 12.0.7, answered from patch metadata instead of the word index

@@ -171,10 +171,7 @@ function PvPTab:SourceMatchesSearch(sourceData, searchText, category)
 
     -- Category label
     local catInfo = self.cfg.getCategoryInfo(category)
-    if catInfo then
-        local catLabel = addon:NormalizeSearchText(addon.L[catInfo.labelKey] or "")
-        if catLabel:find(searchText, 1, true) then return true end
-    end
+    if catInfo and addon:LabelMatchesSearch(catInfo.labelKey, searchText) then return true end
 
     for _, decorId in ipairs(sourceData.decorIds or {}) do
         local name = addon:ResolveDecorName(decorId, addon:GetRecord(decorId))

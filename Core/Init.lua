@@ -263,6 +263,19 @@ addon.CONSTANTS = {
         COLOR_BORDER_ACTIVE = { 0.6, 0.5, 0.1, 1 },
     },
 
+    -- Locale keys for the name of each decor source (Progress tab, Wishlist groups)
+    SOURCE_LABEL_KEYS = {
+        ALL_DECOR = "PROGRESS_SOURCE_ALL",
+        VENDORS = "PROGRESS_SOURCE_VENDORS",
+        PROMOTIONAL = "PROGRESS_SOURCE_PROMOTIONAL",
+        QUESTS = "PROGRESS_SOURCE_QUESTS",
+        RENOWN = "PROGRESS_SOURCE_RENOWN",
+        ACHIEVEMENTS = "PROGRESS_SOURCE_ACHIEVEMENTS",
+        DROPS = "PROGRESS_SOURCE_DROPS",
+        PROFESSIONS = "PROGRESS_SOURCE_PROFESSIONS",
+        PVP = "PROGRESS_SOURCE_PVP",
+    },
+
     -- Expansion sort order (higher = newer = appears first in UI)
     -- Shared across QuestIndex, VendorIndex, and any future hierarchy modules
     EXPANSION_ORDER = {
@@ -1062,6 +1075,32 @@ function addon.IsFrameShown(targetFrame)
     return shown == true
 end
 
+-- Run close() when Escape is pressed in one of our windows; every other key reaches the game.
+-- Key propagation cannot be changed in combat (SetPropagateKeyboardInput: HasRestrictions), and a
+-- window that listens without it swallows the movement keys, so it listens only outside combat.
+-- In combat Escape hides the window through UISpecialFrames without calling close(): list the
+-- window there too, and put clean-up that must still run in its OnHide.
+function addon:SetupEscapeClose(frame, close)
+    local function Listen()
+        frame:SetPropagateKeyboardInput(true)
+        frame:EnableKeyboard(true)
+    end
+
+    frame:SetScript("OnKeyDown", function(f, key)
+        if InCombatLockdown() then return end
+
+        local isEscape = key == "ESCAPE"
+        f:SetPropagateKeyboardInput(not isEscape)
+        if isEscape then close() end
+    end)
+
+    -- Fires just before the lockdown starts
+    self:RegisterWoWEvent("PLAYER_REGEN_DISABLED", function() frame:EnableKeyboard(false) end)
+    self:RegisterWoWEvent("PLAYER_REGEN_ENABLED", Listen)
+
+    if not InCombatLockdown() then Listen() end
+end
+
 -- ============================================================================
 -- Shared Checkbox (every addon checkbox)
 -- ============================================================================
@@ -1568,7 +1607,7 @@ function addon:SetupTileDisplay(tile, record, cameraModType)
 
         -- Fallback: model/actor failed, show icon instead
         if tile.modelScene then tile.modelScene:Hide() end
-        tile.icon:SetTexture(record.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+        addon:SetIcon(tile.icon, record.icon or "Interface\\Icons\\INV_Misc_QuestionMark", record.iconType)
         tile.icon:Show()
         return false
     end

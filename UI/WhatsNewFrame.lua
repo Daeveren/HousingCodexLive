@@ -30,6 +30,7 @@ WhatsNew.checkboxChecked = false
 -- Typewriter animation state (What's New description text)
 local twDriver          -- child frame driving OnUpdate
 local twFullText = ""   -- complete description string to reveal
+local twChars           -- the same text as a list of characters
 local twDescFS          -- FontString being animated
 local twElapsed = 0     -- running clock
 local twActive = false  -- guard against stale OnUpdate firing
@@ -113,20 +114,16 @@ function WhatsNew:EnsureFrame()
     frame:SetBackdropBorderColor(0.3, 0.3, 0.3, 1)
 
     -- ESC handling
-    frame:SetScript("OnKeyDown", function(f, key)
-        if key == "ESCAPE" then
-            f:SetPropagateKeyboardInput(false)
-            WhatsNew:Close()
-        else
-            f:SetPropagateKeyboardInput(true)
-        end
-    end)
-    frame:EnableKeyboard(true)
+    addon:SetupEscapeClose(frame, function() WhatsNew:Close() end)
 
     -- Safety net: mark welcome as seen no matter how the frame is hidden
     -- (UISpecialFrames ESC, /hc toggle, keybind, etc.)
-    frame:SetScript("OnHide", function()
+    frame:SetScript("OnHide", function(f)
         StopTypewriter()
+        -- Escape in combat hides the frame without Close(): keep the tick and the dismissal
+        if InCombatLockdown() and not f:IsShown() then
+            WhatsNew:SaveDismissState()
+        end
         if WhatsNew.currentVariant == "welcome" and addon.db and addon.db.whatsNew then
             addon.db.whatsNew.hasSeenWelcome = true
         end
@@ -652,6 +649,7 @@ StopTypewriter = function()
     twActive = false
     twDescFS = nil
     twFullText = ""
+    twChars = nil
     twElapsed = 0
 end
 
@@ -664,14 +662,14 @@ local function TypewriterOnUpdate(_, dt)
     twElapsed = twElapsed + dt
     local charCount = math.floor(twElapsed * TW_CHARS_PER_SEC)
 
-    if charCount >= #twFullText then
+    if charCount >= #twChars then
         twDescFS:SetText(twFullText)
         twActive = false
         twDriver:SetScript("OnUpdate", nil)
         return
     end
 
-    twDescFS:SetText(twFullText:sub(1, charCount))
+    twDescFS:SetText(table.concat(twChars, "", 1, charCount))
 end
 
 StartTypewriter = function(descFontString, fullText)
@@ -686,6 +684,7 @@ StartTypewriter = function(descFontString, fullText)
 
     twDescFS = descFontString
     twFullText = fullText
+    twChars = addon.SplitUTF8Chars(fullText)
     twElapsed = 0
     twActive = true
 
@@ -803,6 +802,8 @@ function WhatsNew:Show(variant)
         self:Build(variant)
     end
 
+    self.dismissSaved = nil
+
     -- Pre-animation: set invisible
     self.frame:SetAlpha(0)
     self.frame:Show()
@@ -834,7 +835,9 @@ function WhatsNew:Close()
 end
 
 function WhatsNew:SaveDismissState()
-    if not addon.db or not addon.db.whatsNew then return end
+    -- Once per showing: the window can be closed again while it is still fading out
+    if self.dismissSaved or not addon.db or not addon.db.whatsNew then return end
+    self.dismissSaved = true
     local wn = addon.db.whatsNew
 
     if self.currentVariant == "welcome" then

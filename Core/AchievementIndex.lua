@@ -167,19 +167,11 @@ function addon:BuildAchievementHierarchy()
         end
     end
 
-    -- Precompute sort keys once (O(n) API calls instead of O(n log n) in comparator)
-    local nameCache = {}
-    for _, achievements in pairs(self.achievementHierarchy) do
-        for _, achievementId in ipairs(achievements) do
-            nameCache[achievementId] = self:GetAchievementName(achievementId) or ""
-        end
-    end
-
     -- Sort achievements within each category alphabetically by name
     for _, achievements in pairs(self.achievementHierarchy) do
-        table.sort(achievements, function(a, b)
-            return nameCache[a] < nameCache[b]
-        end)
+        self:SortByName(achievements,
+            function(achievementId) return self:GetAchievementName(achievementId) end,
+            function(achievementId) return achievementId end)
     end
 
     self.achievementHierarchyBuilt = true

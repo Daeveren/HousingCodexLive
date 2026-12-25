@@ -11,12 +11,21 @@ local _, addon = ...
 --------------------------------------------------------------------------------
 HousingCodexWorldMapButtonMixin = {}
 
-local function RefreshVisibleVendorPins()
-    local provider = addon.vendorMapProvider
-    if not provider then return end
-    if addon.IsFrameShown(provider:GetMap()) then
-        provider:RefreshAllData()
-    end
+local function RefreshPins()
+    addon:RefreshVisibleVendorMapPins()
+end
+
+-- An on/off entry for one saved setting
+local function AddToggle(rootDescription, labelKey, settingKey, onChange)
+    local settings = addon.db.settings
+    rootDescription:CreateCheckbox(
+        addon.L[labelKey],
+        function() return settings[settingKey] end,
+        function()
+            settings[settingKey] = not settings[settingKey]
+            onChange()
+        end
+    )
 end
 
 function HousingCodexWorldMapButtonMixin:OnLoad()
@@ -36,26 +45,14 @@ function HousingCodexWorldMapButtonMixin:Refresh()
         ----------------------------------------------------------------
         rootDescription:CreateTitle(L["ZONE_OVERLAY_SECTION_HEADER"])
 
-        rootDescription:CreateCheckbox(
-            L["ZONE_OVERLAY_SHOW"],
-            function() return db.settings.showZoneOverlay end,
-            function()
-                db.settings.showZoneOverlay = not db.settings.showZoneOverlay
-                if addon.ZoneOverlay then
-                    addon.ZoneOverlay:UpdateVisibility()
-                end
-            end
-        )
+        AddToggle(rootDescription, "ZONE_OVERLAY_SHOW", "showZoneOverlay", function()
+            addon.ZoneOverlay:UpdateVisibility()
+        end)
 
-        rootDescription:CreateCheckbox(
-            L["ZONE_OVERLAY_INCLUDE_COLLECTED_VENDORS"],
-            function() return db.settings.includeCollectedVendorDecor end,
-            function()
-                db.settings.includeCollectedVendorDecor = not db.settings.includeCollectedVendorDecor
-                addon:InvalidateZoneDecorCache()
-                if addon.ZoneOverlay then addon.ZoneOverlay:RefreshLayout() end
-            end
-        )
+        AddToggle(rootDescription, "ZONE_OVERLAY_INCLUDE_COLLECTED_VENDORS", "includeCollectedVendorDecor", function()
+            addon:InvalidateZoneDecorCache()
+            addon.ZoneOverlay:RefreshLayout()
+        end)
 
         local posSubmenu = rootDescription:CreateButton(L["ZONE_OVERLAY_POSITION"])
         posSubmenu:CreateRadio(
@@ -63,7 +60,7 @@ function HousingCodexWorldMapButtonMixin:Refresh()
             function() return db.settings.zoneOverlayPosition == "topLeft" end,
             function()
                 db.settings.zoneOverlayPosition = "topLeft"
-                if addon.ZoneOverlay then addon.ZoneOverlay:RefreshLayout() end
+                addon.ZoneOverlay:RefreshLayout()
             end
         )
         posSubmenu:CreateRadio(
@@ -71,7 +68,7 @@ function HousingCodexWorldMapButtonMixin:Refresh()
             function() return db.settings.zoneOverlayPosition == "bottomRight" end,
             function()
                 db.settings.zoneOverlayPosition = "bottomRight"
-                if addon.ZoneOverlay then addon.ZoneOverlay:RefreshLayout() end
+                addon.ZoneOverlay:RefreshLayout()
             end
         )
 
@@ -82,7 +79,7 @@ function HousingCodexWorldMapButtonMixin:Refresh()
                 function() return math.floor(db.settings.zoneOverlayAlpha * 100 + 0.5) == pct end,
                 function()
                     db.settings.zoneOverlayAlpha = pct / 100
-                    if addon.ZoneOverlay then addon.ZoneOverlay:UpdateAlpha() end
+                    addon.ZoneOverlay:UpdateAlpha()
                 end
             )
         end
@@ -94,7 +91,7 @@ function HousingCodexWorldMapButtonMixin:Refresh()
                 function() return db.settings.zoneOverlayPreviewScale == info.scale end,
                 function()
                     db.settings.zoneOverlayPreviewScale = info.scale
-                    if addon.ZoneOverlay then addon.ZoneOverlay:UpdatePreviewSize() end
+                    addon.ZoneOverlay:UpdatePreviewSize()
                 end
             )
         end
@@ -105,41 +102,10 @@ function HousingCodexWorldMapButtonMixin:Refresh()
         rootDescription:CreateDivider()
         rootDescription:CreateTitle(L["VENDOR_PINS_SECTION_HEADER"])
 
-        rootDescription:CreateCheckbox(
-            L["ZONE_OVERLAY_PINS"],
-            function() return db.settings.showVendorMapPins end,
-            function()
-                db.settings.showVendorMapPins = not db.settings.showVendorMapPins
-                RefreshVisibleVendorPins()
-            end
-        )
-
-        rootDescription:CreateCheckbox(
-            L["VENDOR_PINS_SHOW_COMPLETED"],
-            function() return db.settings.showCompletedVendorMapPins end,
-            function()
-                db.settings.showCompletedVendorMapPins = not db.settings.showCompletedVendorMapPins
-                RefreshVisibleVendorPins()
-            end
-        )
-
-        rootDescription:CreateCheckbox(
-            L["VENDOR_PINS_SHOW_OTHER_FACTION"],
-            function() return db.settings.showOtherFactionVendorMapPins end,
-            function()
-                db.settings.showOtherFactionVendorMapPins = not db.settings.showOtherFactionVendorMapPins
-                RefreshVisibleVendorPins()
-            end
-        )
-
-        rootDescription:CreateCheckbox(
-            L["VENDOR_PINS_HIDE_OFF_WEEK_TIMEWALKING"],
-            function() return db.settings.hideOffWeekTimewalkingVendorPins end,
-            function()
-                db.settings.hideOffWeekTimewalkingVendorPins = not db.settings.hideOffWeekTimewalkingVendorPins
-                RefreshVisibleVendorPins()
-            end
-        )
+        AddToggle(rootDescription, "ZONE_OVERLAY_PINS", "showVendorMapPins", RefreshPins)
+        AddToggle(rootDescription, "VENDOR_PINS_SHOW_COMPLETED", "showCompletedVendorMapPins", RefreshPins)
+        AddToggle(rootDescription, "VENDOR_PINS_SHOW_OTHER_FACTION", "showOtherFactionVendorMapPins", RefreshPins)
+        AddToggle(rootDescription, "VENDOR_PINS_HIDE_OFF_WEEK_TIMEWALKING", "hideOffWeekTimewalkingVendorPins", RefreshPins)
 
         local pinAlphaSubmenu = rootDescription:CreateButton(L["VENDOR_PINS_TRANSPARENCY"])
         for _, pct in ipairs({ 100, 80, 60, 40 }) do

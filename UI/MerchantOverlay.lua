@@ -17,10 +17,9 @@ local trackedButtons = setmetatable({}, { __mode = "k" })
 -- Session cache for catalog lookups (cleared on storage updates and merchant close)
 local sessionCache = {}
 
--- State tracking for market data refresh
-local waitingForMarketData = false
 local initialized = false
 local updateScheduled = false
+-- Pending while a merchant is open and its market data has not arrived
 local marketFallbackTimer = nil
 
 local function ClearSessionCache()
@@ -153,36 +152,16 @@ end
 
 -- Update merchant buttons with decor indicators
 function MerchantOverlay:UpdateMerchantButtons()
-    if not addon.IsFrameShown(MerchantFrame) then
-        self:HideAllOverlays()
-        return
-    end
+    self:HideAllOverlays()
 
-    if MerchantFrame.selectedTab and MerchantFrame.selectedTab ~= 1 then
-        self:HideAllOverlays()
-        return
-    end
-
-    if not addon.db or not addon.db.settings then
-        self:HideAllOverlays()
-        return
-    end
-
-    if not C_HousingCatalog or not C_HousingCatalog.GetCatalogEntryInfoByItem then
-        self:HideAllOverlays()
-        return
-    end
+    if not addon.IsFrameShown(MerchantFrame) then return end
+    if MerchantFrame.selectedTab and MerchantFrame.selectedTab ~= 1 then return end
+    if not addon.db or not addon.db.settings then return end
+    if not C_HousingCatalog or not C_HousingCatalog.GetCatalogEntryInfoByItem then return end
 
     local showDecorIcon = addon.db.settings.showVendorDecorIndicators
     local showOwnedCheckmark = addon.db.settings.showVendorOwnedCheckmark
-
-    -- Early exit if both settings are off
-    if not showDecorIcon and not showOwnedCheckmark then
-        self:HideAllOverlays()
-        return
-    end
-
-    self:HideAllOverlays()
+    if not showDecorIcon and not showOwnedCheckmark then return end
 
     local pageSize = GetMerchantPageSize()
     -- Assign before guarding: folding the call into an `and`/`or` chain would
@@ -286,26 +265,22 @@ function MerchantOverlay:Initialize()
             if C_HousingCatalog and C_HousingCatalog.RequestHousingMarketInfoRefresh then
                 C_HousingCatalog.RequestHousingMarketInfoRefresh()
             end
-            waitingForMarketData = true
             -- Fallback timer in case event doesn't fire
             marketFallbackTimer = C_Timer.NewTimer(0.5, function()
                 marketFallbackTimer = nil
-                if waitingForMarketData and addon.IsFrameShown(MerchantFrame) then
-                    waitingForMarketData = false
+                if addon.IsFrameShown(MerchantFrame) then
                     ClearSessionCache()
                     self:ScheduleUpdateMerchantButtons()
                 end
             end)
         elseif event == "HOUSING_MARKET_AVAILABILITY_UPDATED" then
-            -- Market data is now ready - always clear flag, refresh if merchant open
-            waitingForMarketData = false
+            -- Market data is now ready: drop the fallback, refresh if merchant open
             CancelMarketFallbackTimer()
             if addon.IsFrameShown(MerchantFrame) then
                 ClearSessionCache()
                 self:ScheduleUpdateMerchantButtons()
             end
         elseif event == "MERCHANT_CLOSED" then
-            waitingForMarketData = false
             CancelMarketFallbackTimer()
             ClearSessionCache()
             self:HideAllOverlays()

@@ -223,6 +223,13 @@ local ZONE_NAME_ALIASES = {
     ["Gilneas City"] = "Gilneas",
 }
 
+-- Outland zones that share their name with a Draenor zone. The quests filed under
+-- the name are Draenor's, so the name fallback must not reach these maps.
+local OUTLAND_NAMESAKE_MAPS = {
+    [104] = true,  -- Shadowmoon Valley
+    [107] = true,  -- Nagrand
+}
+
 -- Runtime data
 local questsByZoneName = {}       -- zoneName -> { questKey1, questKey2, ... }
 local questsByMapID = {}          -- stable uiMapID -> { questKey1, questKey2, ... }
@@ -273,8 +280,10 @@ local function CacheZoneDecorResult(mapID, result)
     end
 end
 
-local function SortByName(a, b)
-    return a.decorName < b.decorName
+local function SortByName(items)
+    addon:SortByName(items,
+        function(item) return item.decorName end,
+        function(item) return item.recordID end)
 end
 
 --------------------------------------------------------------------------------
@@ -328,6 +337,12 @@ end
 local function BuildIndex()
     if indexBuilt then return end
 
+    -- The tabs build the quest index only when one that needs it opens, and the map can come
+    -- first. Keep this at the top: BuildQuestIndex() resets the index built below.
+    if not addon.questIndexBuilt and addon.BuildQuestIndex then
+        addon:BuildQuestIndex()
+        addon:BuildQuestHierarchy()
+    end
     if not addon.vendorIndexBuilt and addon.BuildVendorIndex then
         addon:BuildVendorIndex()
     end
@@ -452,7 +467,7 @@ function addon:GetZoneDecorItems(mapID)
     -- Helper: collect quests and treasure hunts for a single mapID
     local function CollectQuestsAndTreasures(targetMapID)
         local zoneQuests = questsByMapID[targetMapID]
-        if not zoneQuests then
+        if not zoneQuests and not OUTLAND_NAMESAKE_MAPS[targetMapID] then
             local zoneName = GetScraperZoneName(targetMapID)
             -- The solo Uldaman scenario shares its name with the dungeon.
             -- Only an exact map ID can place its quest on the overlay.
@@ -469,7 +484,12 @@ function addon:GetZoneDecorItems(mapID)
                     local questTitle = self:GetQuestTitle(questKey)
 
                     for recordID in pairs(questRecords) do
-                        AddItem(targetList, recordID, questTitle, questKey)
+                        -- The faction belongs to the decor, not to the quest: the other faction
+                        -- may earn it through a twin quest that the data does not list
+                        local questData = self.DecorToQuestLookup and self.DecorToQuestLookup[recordID]
+                        if not self:IsOtherFactionVendor(questData and questData.faction) then
+                            AddItem(targetList, recordID, questTitle, questKey)
+                        end
                     end
                 end
             end
@@ -506,9 +526,9 @@ function addon:GetZoneDecorItems(mapID)
     CollectVendors(zoneMapID)
     CollectQuestsAndTreasures(zoneMapID)
 
-    table.sort(result.vendors, SortByName)
-    table.sort(result.quests, SortByName)
-    table.sort(result.treasures, SortByName)
+    SortByName(result.vendors)
+    SortByName(result.quests)
+    SortByName(result.treasures)
 
     CacheZoneDecorResult(zoneMapID, result)
     return result
@@ -596,10 +616,16 @@ addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, colle
     addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
 end)
 
--- A Pandaren choosing a faction changes which vendors IsOtherFactionVendor() skips,
--- and cached zone results were filtered with the old faction
+-- A Pandaren choosing a faction changes which vendors and quests IsOtherFactionVendor()
+-- skips, and cached zone results were filtered with the old faction
 addon:RegisterWoWEvent("NEUTRAL_FACTION_SELECT_RESULT", function(success)
     if success == false then return end
+    addon:InvalidateZoneDecorCache()
+    addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
+end)
+
+-- Cached rows keep the quest titles they were built with, English until the client's arrive
+addon:RegisterInternalEvent("QUEST_ALL_TITLES_LOADED", function()
     addon:InvalidateZoneDecorCache()
     addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
 end)

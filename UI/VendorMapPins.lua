@@ -133,8 +133,8 @@ local function ShouldShowVendorPin(owned, total, promoOwned, promoTotal, showCom
     return showCompleted and (total > 0 or (promoTotal or 0) > 0)
 end
 
-local function GetOrCreateZoneCluster(clustersByZone, zoneMapID)
-    local cluster = clustersByZone[zoneMapID]
+local function GetOrCreateCluster(clusters, mapID)
+    local cluster = clusters[mapID]
     if cluster then
         return cluster
     end
@@ -148,7 +148,7 @@ local function GetOrCreateZoneCluster(clustersByZone, zoneMapID)
         incompleteCount = 0,
         vendors = {},
     }
-    clustersByZone[zoneMapID] = cluster
+    clusters[mapID] = cluster
     return cluster
 end
 
@@ -178,7 +178,8 @@ local function AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOw
     }
 end
 
-local function AppendAggregateEntry(entries, cluster)
+-- One pin for a cluster; a cluster of one draws as an ordinary vendor pin
+local function AppendClusterEntry(entries, cluster)
     table.sort(cluster.vendors, function(a, b)
         return (a.npcName or "") < (b.npcName or "")
     end)
@@ -189,7 +190,7 @@ local function AppendAggregateEntry(entries, cluster)
         x = cluster.xSum / cluster.count,
         y = cluster.ySum / cluster.count,
         vendorCount = cluster.count,
-        isAggregate = true,
+        isAggregate = cluster.count > 1,
         aggregateVendors = cluster.vendors,
         isComplete = cluster.incompleteCount == 0,
     }
@@ -205,8 +206,7 @@ local function BuildPinEntriesForMap(mapID, mapType)
     local entries = {}
     local isContinent = mapType == Enum.UIMapType.Continent
     local isZone = mapType == Enum.UIMapType.Zone
-    local clustersByZone = isContinent and {} or nil
-    local clustersBySubzone = isZone and {} or nil
+    local clusters = {}
     local seenNpcIds = {}
     local showCompleted = addon.db and addon.db.settings and addon.db.settings.showCompletedVendorMapPins == true
     local timewalkingWeek = addon.TimewalkingWeek
@@ -269,12 +269,10 @@ local function BuildPinEntriesForMap(mapID, mapType)
                     local owned, total, _, promoOwned, promoTotal = addon:GetVendorPinProgress(vendorData.npcId)
                     if ShouldShowVendorPin(owned, total, promoOwned, promoTotal, showCompleted) then
                         local isIncomplete = not IsFullyCollected(owned, total, promoOwned, promoTotal)
-                        if isContinent then
-                            local zoneMapID = addon:GetZoneRootMapID(sourceMapID) or sourceMapID
-                            local cluster = GetOrCreateZoneCluster(clustersByZone, zoneMapID)
-                            AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal, isIncomplete)
-                        elseif isZone and vendorData.uiMapId and vendorData.uiMapId ~= mapID then
-                            local cluster = GetOrCreateZoneCluster(clustersBySubzone, vendorData.uiMapId)
+                        if isClustered then
+                            -- A continent groups by whole zone, a zone by its sub-zone maps
+                            local clusterMapID = isContinent and addon:GetZoneRootMapID(sourceMapID) or sourceMapID
+                            local cluster = GetOrCreateCluster(clusters, clusterMapID)
                             AddClusterVendor(cluster, vendorData, owned, total, x, y, promoOwned, promoTotal, isIncomplete)
                         else
                             entries[#entries + 1] = {
@@ -294,29 +292,8 @@ local function BuildPinEntriesForMap(mapID, mapType)
         end
     end
 
-    if isContinent then
-        for _, cluster in pairs(clustersByZone) do
-            AppendAggregateEntry(entries, cluster)
-        end
-    end
-
-    if isZone then
-        for _, cluster in pairs(clustersBySubzone) do
-            if cluster.count >= 2 then
-                AppendAggregateEntry(entries, cluster)
-            else
-                entries[#entries + 1] = {
-                    vendorData = cluster.vendors[1],
-                    owned = cluster.owned,
-                    total = cluster.total,
-                    x = cluster.xSum / cluster.count,
-                    y = cluster.ySum / cluster.count,
-                    vendorCount = 1,
-                    isAggregate = false,
-                    isComplete = cluster.incompleteCount == 0,
-                }
-            end
-        end
+    for _, cluster in pairs(clusters) do
+        AppendClusterEntry(entries, cluster)
     end
 
     return entries
@@ -641,7 +618,15 @@ function HousingCodexVendorPinMixin:OnMouseEnter()
     tooltip:SetOwner(self, "ANCHOR_RIGHT")
 
     if IsAggregateVendorPin(self) then
-        local vendors = self.aggregateVendors
+        -- A sorted copy: the pin's own list decides which vendor a click tracks
+        local vendors, names = {}, {}
+        for index, vendor in ipairs(self.aggregateVendors) do
+            vendors[index] = vendor
+            names[vendor] = addon:GetLocalizedNPCName(vendor.npcId, vendor.npcName) or L["VENDOR_UNKNOWN"]
+        end
+        addon:SortByName(vendors,
+            function(vendor) return names[vendor] end,
+            function(vendor) return vendor.npcId end)
         local count = #vendors
         GameTooltip_SetTitle(tooltip, string.format(L["VENDOR_PIN_VENDOR_COUNT"], count), COLOR_GOLD)
         GameTooltip_AddColoredLine(tooltip, L["VENDOR_PIN_VENDOR_LIST_HEADER"], COLOR_LIGHT_GRAY)
@@ -649,7 +634,7 @@ function HousingCodexVendorPinMixin:OnMouseEnter()
         local shown = math.min(count, C.TOOLTIP_ITEM_LIMIT)
         for i = 1, shown do
             local vendor = vendors[i]
-            local name = addon:GetLocalizedNPCName(vendor.npcId, vendor.npcName) or L["VENDOR_UNKNOWN"]
+            local name = names[vendor]
             local vendorEntry
             if (vendor.total or 0) == 0 and (vendor.promoTotal or 0) > 0 then
                 -- Promo-only vendor: the (0/0) form is meaningless, surface the promo state.
@@ -806,6 +791,17 @@ local function RegisterProvider()
     -- taints WorldMapFrame and causes secret value crashes in Blizzard's AreaPOI
     -- tooltip widget code (WoWUIBugs #811). Pins use PIN_FRAME_LEVEL_AREA_POI
     -- via the fallback in "PIN_FRAME_LEVEL_AREA_POI".
+end
+
+-- Redraws the pins after a setting changed; a closed map redraws when it opens
+function addon:RefreshVisibleVendorMapPins()
+    local provider = self.vendorMapProvider
+    if not provider then return end
+
+    local map = provider:GetMap()
+    if addon.IsFrameShown(map) then
+        provider:RefreshAllData()
+    end
 end
 
 local function OnWorldMapAddonLoaded(loadedAddon)

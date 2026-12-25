@@ -20,8 +20,6 @@ local FACTION_GAP = 10
 local DECOR_ROW_HEIGHT = 24
 local DECOR_ICON_SIZE = 22
 
-local VALID_FILTERS = { all = true, incomplete = true, complete = true }
-
 addon.RenownTab = {}
 local RenownTab = addon.RenownTab
 
@@ -31,6 +29,7 @@ RenownTab.tabName = "RenownTab"
 local function GetRenownDB()
     return addon.db and addon.db.browser and addon.db.browser.renown
 end
+RenownTab.GetDB = GetRenownDB
 
 RenownTab.frame = nil
 RenownTab.toolbar = nil
@@ -97,16 +96,6 @@ function RenownTab:Show()
     self:UpdateEmptyStates()
 end
 
-function RenownTab:Hide()
-    if self.frame then
-        self.frame:Hide()
-    end
-end
-
-function RenownTab:IsShown()
-    return self.frame and self.frame:IsShown()
-end
-
 function RenownTab:NavigateFromProgress(expansionKey, filter)
     if self.searchBox then
         self.searchBox:SetText("")
@@ -131,27 +120,6 @@ function RenownTab:CreateToolbar(parent)
         searchPlaceholderKey = "RENOWN_SEARCH_PLACEHOLDER",
         filterPrefix = "RENOWN",
     })
-end
-
-function RenownTab:SetCompletionFilter(filterKey, skipRefresh)
-    if not VALID_FILTERS[filterKey] then filterKey = "all" end
-    for key, btn in pairs(self.filterButtons) do
-        btn:SetActive(key == filterKey)
-    end
-    local db = GetRenownDB()
-    if db then db.completionFilter = filterKey end
-    if not skipRefresh then
-        self:RefreshDisplay()
-    end
-end
-
-function RenownTab:GetCompletionFilter()
-    local db = GetRenownDB()
-    return db and db.completionFilter or "all"
-end
-
-function RenownTab:OnSearchTextChanged(_)
-    self:RefreshDisplay()
 end
 
 --------------------------------------------------------------------------------
@@ -408,11 +376,6 @@ function RenownTab:SelectDecor(expKey, factionID, decorId, toggle)
         end
     end)
     addon:FireEvent("RECORD_SELECTED", decorId)
-end
-
-function RenownTab:RestoreSelectionOnLeave()
-    if self.selectionPreviewSuppressed then return end
-    addon:FireEvent("RECORD_SELECTED", self.selectedDecorId)
 end
 
 function RenownTab:SetupFactionCard(frame, elementData)

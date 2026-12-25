@@ -641,15 +641,14 @@ end
 function MainFrame:SetupESCHandling()
     local frame = self.frame
 
-    frame:SetScript("OnKeyDown", function(f, key)
-        if key == "ESCAPE" then
-            f:SetPropagateKeyboardInput(false)
-            MainFrame:Hide()  -- Always close MainFrame directly
-        else
-            f:SetPropagateKeyboardInput(true)
-        end
+    addon:SetupEscapeClose(frame, function() MainFrame:Hide() end)
+
+    -- Runs for every way of closing a visible window, Escape in combat included; not when the whole
+    -- UI is hidden (the window's own shown flag stays true then).
+    -- A hook, because the title's shimmer already uses this frame's OnHide
+    frame:HookScript("OnHide", function(f)
+        if not f:IsShown() then MainFrame:OnClosed() end
     end)
-    frame:EnableKeyboard(true)
 end
 
 function MainFrame:RestoreLayout()
@@ -841,7 +840,13 @@ end
 function MainFrame:Hide()
     if not self.frame then return end
 
+    -- OnHide cleans up, but it does not fire again when the whole UI is already hidden
+    local wasVisible = self.frame:IsVisible()
     self.frame:Hide()
+    if not wasVisible then self:OnClosed() end
+end
+
+function MainFrame:OnClosed()
     addon:CancelPendingSearch()
 
     -- Cleanup preview ModelScene

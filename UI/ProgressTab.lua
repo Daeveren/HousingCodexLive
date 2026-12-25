@@ -29,16 +29,6 @@ local EVENT_TILE_GAP = 4
 local EVENT_TILE_TOP = ROW_HEIGHT + 6
 local EVENT_TILE_LINES = 2
 
-local SOURCE_LABEL_KEYS = {
-    QUESTS       = "PROGRESS_SOURCE_QUESTS",
-    VENDORS      = "PROGRESS_SOURCE_VENDORS",
-    RENOWN       = "PROGRESS_SOURCE_RENOWN",
-    ACHIEVEMENTS = "PROGRESS_SOURCE_ACHIEVEMENTS",
-    DROPS        = "PROGRESS_SOURCE_DROPS",
-    PVP          = "PROGRESS_SOURCE_PVP",
-    PROFESSIONS  = "PROGRESS_SOURCE_PROFESSIONS",
-}
-
 addon.ProgressTab = {}
 local ProgressTab = addon.ProgressTab
 
@@ -51,8 +41,6 @@ ProgressTab.scrollChild = nil
 ProgressTab.sidePanel = nil
 ProgressTab.sideScrollFrame = nil
 ProgressTab.sideScrollChild = nil
-ProgressTab.sideScrollTrack = nil
-ProgressTab.sideScrollThumb = nil
 ProgressTab.sidebarElements = {}
 ProgressTab.sourceRows = {}
 ProgressTab.professionRows = {}
@@ -73,6 +61,103 @@ local function GetSafeCursorY()
     end
 
     return cursorY / scale
+end
+
+local SCROLL_TRACK_WIDTH = 6
+
+-- Thin scrollbar (track + thumb) with wheel, drag and track-click scrolling.
+-- Returns the track for the caller to anchor, and the function that redraws the thumb.
+-- resetWhenNoRange returns to the top once everything fits.
+local function CreateThinScrollbar(parent, scrollFrame, wheelStep, resetWhenNoRange)
+    local track = CreateFrame("Frame", nil, parent)
+    track:SetWidth(SCROLL_TRACK_WIDTH)
+    track:EnableMouse(true)
+    track:Hide()
+
+    local trackBg = track:CreateTexture(nil, "BACKGROUND")
+    trackBg:SetAllPoints()
+    trackBg:SetColorTexture(0.1, 0.1, 0.12, 0.3)
+
+    local thumb = CreateFrame("Frame", nil, track)
+    thumb:SetWidth(SCROLL_TRACK_WIDTH)
+    local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
+    thumbTex:SetAllPoints()
+    thumbTex:SetColorTexture(0.4, 0.4, 0.45, 0.6)
+
+    local function UpdateScrollbar()
+        local range = scrollFrame:GetVerticalScrollRange()
+        if not range or range <= 0 then
+            if resetWhenNoRange then scrollFrame:SetVerticalScroll(0) end
+            track:Hide()
+            return
+        end
+        track:Show()
+        local trackHeight = track:GetHeight()
+        if not trackHeight or trackHeight <= 0 then return end
+        local visibleRatio = scrollFrame:GetHeight() / (scrollFrame:GetHeight() + range)
+        local thumbHeight = math.max(20, math.floor(trackHeight * visibleRatio))
+        thumb:SetHeight(thumbHeight)
+        local pct = scrollFrame:GetVerticalScroll() / range
+        local maxTravel = trackHeight - thumbHeight
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOP", track, "TOP", 0, -math.floor(pct * maxTravel))
+    end
+
+    scrollFrame:EnableMouseWheel(true)
+    scrollFrame:SetScript("OnMouseWheel", function(sf, delta)
+        local range = sf:GetVerticalScrollRange()
+        if range <= 0 then return end
+        sf:SetVerticalScroll(math.max(0, math.min(range, sf:GetVerticalScroll() - delta * wheelStep)))
+    end)
+
+    local function ThumbOnUpdate(t)
+        if not t.dragging then return end
+        local cursorY = GetSafeCursorY()
+        if not cursorY then return end
+        local deltaY = t.dragStartY - cursorY
+        local trackHeight = track:GetHeight()
+        local thumbHeight = t:GetHeight()
+        if not trackHeight or not thumbHeight then return end
+        local maxTravel = trackHeight - thumbHeight
+        if maxTravel <= 0 then return end
+        local range = scrollFrame:GetVerticalScrollRange()
+        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, t.dragStartScroll + (deltaY / maxTravel) * range)))
+    end
+
+    thumb:EnableMouse(true)
+    thumb:SetScript("OnMouseDown", function(t, button)
+        if button == "LeftButton" then
+            local cursorY = GetSafeCursorY()
+            if not cursorY then return end
+            t.dragging = true
+            t.dragStartY = cursorY
+            t.dragStartScroll = scrollFrame:GetVerticalScroll()
+            t:SetScript("OnUpdate", ThumbOnUpdate)
+        end
+    end)
+    thumb:SetScript("OnMouseUp", function(t)
+        t.dragging = false
+        t:SetScript("OnUpdate", nil)
+    end)
+
+    -- A click on the track jumps there
+    track:SetScript("OnMouseDown", function(t, button)
+        if button ~= "LeftButton" then return end
+        local range = scrollFrame:GetVerticalScrollRange()
+        if range <= 0 then return end
+        local cursorY = GetSafeCursorY()
+        if not cursorY then return end
+        local top = t:GetTop()
+        local height = t:GetHeight()
+        if not top or not height or height <= 0 then return end
+        local pct = (top - cursorY) / height
+        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, pct * range)))
+    end)
+
+    scrollFrame:SetScript("OnVerticalScroll", UpdateScrollbar)
+    scrollFrame:SetScript("OnScrollRangeChanged", UpdateScrollbar)
+
+    return track, UpdateScrollbar
 end
 
 local function HasPlacementBudgetRefreshRequired(plotInfo, context)
@@ -146,7 +231,6 @@ function ProgressTab:Create(parent)
 end
 
 function ProgressTab:CreateSidebarPanel(parent)
-    local TRACK_WIDTH = 6
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetPoint("TOPLEFT", parent, "TOPLEFT", -SIDEBAR_WIDTH, 0)
     panel:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", -SIDEBAR_WIDTH, 0)
@@ -170,85 +254,14 @@ function ProgressTab:CreateSidebarPanel(parent)
     scrollFrame:SetScrollChild(scrollChild)
     self.sideScrollChild = scrollChild
 
-    local track = CreateFrame("Frame", nil, panel)
-    track:SetWidth(TRACK_WIDTH)
+    local track, UpdateScrollbar = CreateThinScrollbar(panel, scrollFrame, 34, true)
     track:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -4, -8)
     track:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -4, 8)
-    track:EnableMouse(true)
-    track:Hide()
-    self.sideScrollTrack = track
+    self.UpdateSidebarScrollbar = UpdateScrollbar
 
-    local trackBg = track:CreateTexture(nil, "BACKGROUND")
-    trackBg:SetAllPoints()
-    trackBg:SetColorTexture(0.1, 0.1, 0.12, 0.3)
-
-    local thumb = CreateFrame("Frame", nil, track)
-    thumb:SetWidth(TRACK_WIDTH)
-    self.sideScrollThumb = thumb
-    local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
-    thumbTex:SetAllPoints()
-    thumbTex:SetColorTexture(0.4, 0.4, 0.45, 0.6)
-
-    scrollFrame:EnableMouseWheel(true)
-    scrollFrame:SetScript("OnMouseWheel", function(sf, delta)
-        local range = sf:GetVerticalScrollRange()
-        if range <= 0 then return end
-        local step = 34
-        sf:SetVerticalScroll(math.max(0, math.min(range, sf:GetVerticalScroll() - delta * step)))
-    end)
-
-    local function ThumbOnUpdate(t)
-        if not t.dragging then return end
-        local cursorY = GetSafeCursorY()
-        if not cursorY then return end
-        local deltaY = t.dragStartY - cursorY
-        local trackHeight = track:GetHeight()
-        local thumbHeight = t:GetHeight()
-        if not trackHeight or not thumbHeight then return end
-        local maxTravel = trackHeight - thumbHeight
-        if maxTravel <= 0 then return end
-        local range = scrollFrame:GetVerticalScrollRange()
-        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, t.dragStartScroll + (deltaY / maxTravel) * range)))
-    end
-
-    thumb:EnableMouse(true)
-    thumb:SetScript("OnMouseDown", function(t, button)
-        if button == "LeftButton" then
-            local cursorY = GetSafeCursorY()
-            if not cursorY then return end
-            t.dragging = true
-            t.dragStartY = cursorY
-            t.dragStartScroll = scrollFrame:GetVerticalScroll()
-            t:SetScript("OnUpdate", ThumbOnUpdate)
-        end
-    end)
-    thumb:SetScript("OnMouseUp", function(t)
-        t.dragging = false
-        t:SetScript("OnUpdate", nil)
-    end)
-
-    track:SetScript("OnMouseDown", function(t, button)
-        if button ~= "LeftButton" then return end
-        local range = scrollFrame:GetVerticalScrollRange()
-        if range <= 0 then return end
-        local cursorY = GetSafeCursorY()
-        if not cursorY then return end
-        local top = t:GetTop()
-        local height = t:GetHeight()
-        if not top or not height or height <= 0 then return end
-        local pct = (top - cursorY) / height
-        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, pct * range)))
-    end)
-
-    scrollFrame:SetScript("OnVerticalScroll", function()
-        ProgressTab:UpdateSidebarScrollbar()
-    end)
-    scrollFrame:SetScript("OnScrollRangeChanged", function()
-        ProgressTab:UpdateSidebarScrollbar()
-    end)
     scrollFrame:SetScript("OnSizeChanged", function(_, width)
         scrollChild:SetWidth(math.max(1, width))
-        ProgressTab:UpdateSidebarScrollbar()
+        UpdateScrollbar()
     end)
 
     -- Right border separator
@@ -257,31 +270,6 @@ function ProgressTab:CreateSidebarPanel(parent)
     border:SetPoint("TOPRIGHT", 0, 0)
     border:SetPoint("BOTTOMRIGHT", 0, 0)
     border:SetColorTexture(0.2, 0.2, 0.25, 1)
-end
-
-function ProgressTab:UpdateSidebarScrollbar()
-    local scrollFrame = self.sideScrollFrame
-    local track = self.sideScrollTrack
-    local thumb = self.sideScrollThumb
-    if not scrollFrame or not track or not thumb then return end
-
-    local range = scrollFrame:GetVerticalScrollRange()
-    if not range or range <= 0 then
-        scrollFrame:SetVerticalScroll(0)
-        track:Hide()
-        return
-    end
-
-    track:Show()
-    local trackHeight = track:GetHeight()
-    if not trackHeight or trackHeight <= 0 then return end
-    local visibleRatio = scrollFrame:GetHeight() / (scrollFrame:GetHeight() + range)
-    local thumbHeight = math.max(20, math.floor(trackHeight * visibleRatio))
-    thumb:SetHeight(thumbHeight)
-    local pct = scrollFrame:GetVerticalScroll() / range
-    local maxTravel = trackHeight - thumbHeight
-    thumb:ClearAllPoints()
-    thumb:SetPoint("TOP", track, "TOP", 0, -math.floor(pct * maxTravel))
 end
 
 function ProgressTab:EnsureIndexes()
@@ -344,8 +332,6 @@ end
 --------------------------------------------------------------------------------
 
 function ProgressTab:CreateScrollFrame(parent)
-    local TRACK_WIDTH = 6
-
     local scrollFrame = CreateFrame("ScrollFrame", nil, parent)
     scrollFrame:SetPoint("TOPLEFT", CONTENT_PADDING, -CONTENT_PADDING)
     scrollFrame:SetPoint("BOTTOMRIGHT", -CONTENT_PADDING - 14, CONTENT_PADDING)
@@ -356,99 +342,9 @@ function ProgressTab:CreateScrollFrame(parent)
     scrollFrame:SetScrollChild(scrollChild)
     self.scrollChild = scrollChild
 
-    -- Thin modern scrollbar (track + thumb)
-    local track = CreateFrame("Frame", nil, parent)
-    track:SetWidth(TRACK_WIDTH)
+    local track, UpdateScrollbar = CreateThinScrollbar(parent, scrollFrame, 40)
     track:SetPoint("TOPLEFT", scrollFrame, "TOPRIGHT", 4, 0)
     track:SetPoint("BOTTOMLEFT", scrollFrame, "BOTTOMRIGHT", 4, 0)
-    track:EnableMouse(true)
-    track:Hide()
-
-    local trackBg = track:CreateTexture(nil, "BACKGROUND")
-    trackBg:SetAllPoints()
-    trackBg:SetColorTexture(0.1, 0.1, 0.12, 0.3)
-
-    local thumb = CreateFrame("Frame", nil, track)
-    thumb:SetWidth(TRACK_WIDTH)
-    local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
-    thumbTex:SetAllPoints()
-    thumbTex:SetColorTexture(0.4, 0.4, 0.45, 0.6)
-
-    local function UpdateScrollbar()
-        local range = scrollFrame:GetVerticalScrollRange()
-        if not range or range <= 0 then
-            track:Hide()
-            return
-        end
-        track:Show()
-        local trackHeight = track:GetHeight()
-        if not trackHeight or trackHeight <= 0 then return end
-        local visibleRatio = scrollFrame:GetHeight() / (scrollFrame:GetHeight() + range)
-        local thumbHeight = math.max(20, math.floor(trackHeight * visibleRatio))
-        thumb:SetHeight(thumbHeight)
-        local pct = scrollFrame:GetVerticalScroll() / range
-        local maxTravel = trackHeight - thumbHeight
-        thumb:ClearAllPoints()
-        thumb:SetPoint("TOP", track, "TOP", 0, -math.floor(pct * maxTravel))
-    end
-
-    -- Mouse wheel
-    scrollFrame:EnableMouseWheel(true)
-    scrollFrame:SetScript("OnMouseWheel", function(sf, delta)
-        local range = sf:GetVerticalScrollRange()
-        if range <= 0 then return end
-        local step = 40
-        sf:SetVerticalScroll(math.max(0, math.min(range, sf:GetVerticalScroll() - delta * step)))
-    end)
-
-    -- Thumb drag
-    thumb:EnableMouse(true)
-    local function ThumbOnUpdate(t)
-        if not t.dragging then return end
-        local cursorY = GetSafeCursorY()
-        if not cursorY then return end
-        local deltaY = t.dragStartY - cursorY
-        local trackHeight = track:GetHeight()
-        local thumbHeight = t:GetHeight()
-        if not trackHeight or not thumbHeight then return end
-        local maxTravel = trackHeight - thumbHeight
-        if maxTravel <= 0 then return end
-        local range = scrollFrame:GetVerticalScrollRange()
-        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, t.dragStartScroll + (deltaY / maxTravel) * range)))
-    end
-
-    thumb:SetScript("OnMouseDown", function(t, button)
-        if button == "LeftButton" then
-            local cursorY = GetSafeCursorY()
-            if not cursorY then return end
-            t.dragging = true
-            t.dragStartY = cursorY
-            t.dragStartScroll = scrollFrame:GetVerticalScroll()
-            t:SetScript("OnUpdate", ThumbOnUpdate)
-        end
-    end)
-    thumb:SetScript("OnMouseUp", function(t)
-        t.dragging = false
-        t:SetScript("OnUpdate", nil)
-    end)
-
-    -- Track click to page-scroll
-    track:SetScript("OnMouseDown", function(t, button)
-        if button ~= "LeftButton" then return end
-        local range = scrollFrame:GetVerticalScrollRange()
-        if range <= 0 then return end
-        local cursorY = GetSafeCursorY()
-        if not cursorY then return end
-        local top = t:GetTop()
-        local height = t:GetHeight()
-        if not top or not height or height <= 0 then return end
-        local pct = (top - cursorY) / height
-        scrollFrame:SetVerticalScroll(math.max(0, math.min(range, pct * range)))
-    end)
-
-    -- Sync scrollbar with scroll position
-    scrollFrame:SetScript("OnVerticalScroll", UpdateScrollbar)
-    scrollFrame:SetScript("OnScrollRangeChanged", UpdateScrollbar)
 
     -- Responsive resize with short debounce
     scrollFrame:SetScript("OnSizeChanged", function(sf, width)
@@ -743,7 +639,9 @@ function ProgressTab:BuildBudgetRows(elements, panel, yOffset, budget)
         GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
         GameTooltip:SetText(title)
         if type(snapshot) == "table" and type(snapshot.updatedAt) == "number" then
-            local updatedText = date("%Y-%m-%d %H:%M", snapshot.updatedAt)
+            local updated = date("*t", snapshot.updatedAt)
+            local updatedText = FormatShortDate(updated.day, updated.month, updated.year)
+                .. " " .. GameTime_GetFormattedTime(updated.hour, updated.min, true)
             GameTooltip:AddLine(string.format(L["PROGRESS_BUDGET_LAST_UPDATED"], updatedText), 0.8, 0.8, 0.8)
             local now = GetServerTime and GetServerTime()
             if type(now) == "number" then
@@ -1446,7 +1344,7 @@ function ProgressTab:BuildSidebarSummary()
     self.sideScrollChild:SetHeight(contentHeight)
     local range = self.sideScrollFrame:GetVerticalScrollRange()
     self.sideScrollFrame:SetVerticalScroll(math.max(0, math.min(range, self.sideScrollFrame:GetVerticalScroll())))
-    self:UpdateSidebarScrollbar()
+    self.UpdateSidebarScrollbar()
 end
 --------------------------------------------------------------------------------
 -- Section Header Helper
@@ -1954,7 +1852,7 @@ function ProgressTab:BuildAlmostThereSection(yOffset, columnWidth, xOffset)
     for i, data in ipairs(rows) do
         local isUnknownExpansion = (data.labelKey == "QUESTS_UNKNOWN_EXPANSION"
                                     or data.labelKey == "VENDORS_UNKNOWN_EXPANSION")
-        local sourceLabelKey = SOURCE_LABEL_KEYS[data.sourceKind] or "PROGRESS_SOURCE_VENDORS"
+        local sourceLabelKey = CONSTS.SOURCE_LABEL_KEYS[data.sourceKind] or "PROGRESS_SOURCE_VENDORS"
 
         -- Resolve display label for types that need special handling
         local resolvedLabel

@@ -95,29 +95,18 @@ end
 
 function addon:GetHiddenDecorIDs()
     local hidden = self.db and self.db.hiddenDecor
-    local items = {}
+    local ids = {}
     if type(hidden) == "table" then
         for recordID, isHidden in pairs(hidden) do
             local id = NormalizeDecorID(recordID)
             if id and isHidden == true then
-                local record = self:GetRecord(id)
-                local name = self:ResolveDecorName(id, record)
-                items[#items + 1] = {
-                    id = id,
-                    sortName = strlower(name or ""),
-                }
+                ids[#ids + 1] = id
             end
         end
     end
-    table.sort(items, function(a, b)
-        if a.sortName == b.sortName then return a.id < b.id end
-        return a.sortName < b.sortName
-    end)
-
-    local ids = {}
-    for _, item in ipairs(items) do
-        ids[#ids + 1] = item.id
-    end
+    self:SortByName(ids,
+        function(id) return self:ResolveDecorName(id, self:GetRecord(id)) end,
+        function(id) return id end)
     return ids
 end
 
@@ -207,6 +196,26 @@ function addon:CountOwnedInRecordSet(records, seen)
             local record = self:GetRecord(recordID)
             if record and record.isCollected then
                 owned = owned + 1
+            end
+        end
+    end
+    return owned, total
+end
+
+-- Owned/total over the decorIds of a list of sources, counting only displayable decor and
+-- each decor once. Pass one `seen` table to several calls to count across all of them.
+-- Unlike CountOwnedInRecordSet it resolves decor the catalog has not loaded yet.
+function addon:CountOwnedInSources(sources, seen)
+    seen = seen or {}
+    local owned, total = 0, 0
+    for _, source in ipairs(sources) do
+        for _, decorId in ipairs(source.decorIds or {}) do
+            if not seen[decorId] and self:ShouldDisplayDecor(decorId) then
+                seen[decorId] = true
+                total = total + 1
+                if self:IsDecorCollected(decorId) then
+                    owned = owned + 1
+                end
             end
         end
     end

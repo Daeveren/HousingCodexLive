@@ -522,11 +522,8 @@ end
 function Grid:UpdateResultCount()
     -- Delegate to Categories module for sidebar display
     if addon.Categories then
-        local shown = #self.currentRecordIDs
-        -- candidateCount reflects augmented total under Promo-only; falls back
-        -- to unfilteredRecordIDs (the pure searcher input) in all other cases.
-        local total = self.candidateCount or #self.unfilteredRecordIDs
-        addon.Categories:UpdateResultCount(shown, total)
+        -- candidateCount is the searcher's results plus what SetData added to them
+        addon.Categories:UpdateResultCount(#self.currentRecordIDs, self.candidateCount)
     end
 end
 
@@ -637,53 +634,34 @@ function Grid:ApplyClientSideSort(recordIDs, sortType)
     return recordIDs
 end
 
-local function CopyAugmentedCandidates(candidates)
-    local seen = {}
-    local merged = {}
+-- Returns the candidates in their order, then every new ID from source that include accepts.
+-- source is a list of IDs, or with sourceIsMap a table keyed by ID; include gets (id, value).
+local function MergeCandidates(candidates, source, include, sourceIsMap)
+    local seen, merged = {}, {}
     for _, id in ipairs(candidates) do
         seen[id] = true
         merged[#merged + 1] = id
     end
-    return seen, merged
-end
 
-local function IterateListValues(source)
-    local index = 0
-    return function()
-        index = index + 1
-        local id = source[index]
-        if id ~= nil then
-            return id, id
-        end
-    end
-end
-
-local function AppendUnseen(merged, seen, source, iteratorFactory, includeCandidate)
-    if not source then return end
-    for id, value in iteratorFactory(source) do
-        if not seen[id] and (not includeCandidate or includeCandidate(id, value)) then
+    local function AddUnseen(id, value)
+        if not seen[id] and (not include or include(id, value)) then
             seen[id] = true
             merged[#merged + 1] = id
         end
     end
+
+    if sourceIsMap then
+        for id, value in pairs(source) do AddUnseen(id, value) end
+    else
+        for _, id in ipairs(source or {}) do AddUnseen(id, id) end
+    end
+    return merged
 end
 
 -- Promotional and Talebound records are already resolved when the catalog loads.
 local function PassesCachedRecordFilters(recordID)
     local record = addon:GetRecord(recordID)
     return record and addon.Filters:PassesSearcherFilters(record)
-end
-
-local function MergeAugmentedCandidates(candidates, sourceIDs, includeCandidate)
-    local seen, merged = CopyAugmentedCandidates(candidates)
-    AppendUnseen(merged, seen, sourceIDs, pairs, includeCandidate)
-    return merged
-end
-
-local function MergeAugmentedCandidateList(candidates, sourceIDs, includeCandidate)
-    local seen, merged = CopyAugmentedCandidates(candidates)
-    AppendUnseen(merged, seen, sourceIDs, IterateListValues, includeCandidate)
-    return merged
 end
 
 function Grid:SetData(recordIDs)
@@ -700,7 +678,7 @@ function Grid:SetData(recordIDs)
     -- BuildVendorIndex. Augmented IDs must pass PassesSearcherFilters — they
     -- bypassed the upstream searcher's collection-state / category screen. When
     -- a search IS active, the word index already surfaces matching promo items
-    -- via the upstream MergeResults path. When advanced filters (First
+    -- via the upstream AddClientMatches path. When advanced filters (First
     -- Acquisition, tag filters) are non-default, skip augmentation: our local
     -- PassesSearcherFilters doesn't replicate those searcher-side rules, so
     -- augmented IDs would bypass the user's narrowed scope.
@@ -708,7 +686,7 @@ function Grid:SetData(recordIDs)
     local searchText = addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
     if addon.Filters.showPromoOnly and addon.PromotionalDecorIds and searchText == ""
        and addon.Filters:AreAdvancedFiltersAtDefault() then
-        candidates = MergeAugmentedCandidates(candidates, addon.PromotionalDecorIds, PassesCachedRecordFilters)
+        candidates = MergeCandidates(candidates, addon.PromotionalDecorIds, PassesCachedRecordFilters, true)
     end
 
     local talebound = addon.DropSourceData and addon.DropSourceData.talebound
@@ -716,7 +694,7 @@ function Grid:SetData(recordIDs)
         for _, source in ipairs(talebound) do
             if addon.Filters:IsCurrencyFilterSelected(source.currencyName)
                and addon.Filters:AreAdvancedFiltersAtDefault() then
-                candidates = MergeAugmentedCandidateList(candidates, source.decorIds, PassesCachedRecordFilters)
+                candidates = MergeCandidates(candidates, source.decorIds, PassesCachedRecordFilters)
             end
         end
     end
@@ -724,14 +702,14 @@ function Grid:SetData(recordIDs)
     if addon.Filters:HasActiveAddedPatchFilter() and searchText == ""
        and addon.Filters:AreAdvancedFiltersAtDefault(true) then
         if addon.Filters:HasSelectedAddedPatch() and addon.DecorAddedPatchByRecordID then
-            candidates = MergeAugmentedCandidates(candidates, addon.DecorAddedPatchByRecordID, function(patchId, patch)
+            candidates = MergeCandidates(candidates, addon.DecorAddedPatchByRecordID, function(patchId, patch)
                 if not addon.Filters:IsAddedPatchSelected(patch) then return false end
                 local record = addon:ResolveRecord(patchId)
                 return record and addon.Filters:PassesSearcherFilters(record)
-            end)
+            end, true)
         end
         if addon.Filters:IsNoAddedPatchSelected() then
-            candidates = MergeAugmentedCandidateList(candidates, addon:GetAllRecordIDs(), function(recordID)
+            candidates = MergeCandidates(candidates, addon:GetAllRecordIDs(), function(recordID)
                 local record = addon:GetRecord(recordID)
                 return record and (not record.addedPatch or record.addedPatch == "")
                     and addon.Filters:PassesSearcherFilters(record)
@@ -739,15 +717,6 @@ function Grid:SetData(recordIDs)
         end
     end
     self.candidateCount = #candidates
-
-    if #candidates == 0 then
-        self.currentRecordIDs = {}
-        self.dataProvider:Flush()
-        self:UpdateResultCount()
-        self:UpdateEmptyState()
-        addon:Debug("Grid cleared - no items")
-        return
-    end
 
     -- Apply post-search filters and build element data
     local sortType = addon:GetSortType()
@@ -792,10 +761,9 @@ function Grid:SetData(recordIDs)
 end
 
 function Grid:ReapplyFilters()
-    -- Re-apply post-search filters. Always call SetData (empty input is a no-op
-    -- via the #candidates == 0 guard); removing the prior short-circuit lets the
-    -- Promo-only augmentation run even when the searcher hasn't delivered
-    -- results yet (e.g., SavedVar-restored filter toggles before first load).
+    -- Runs on an empty list too: the Promo-only augmentation must work even when the
+    -- searcher hasn't delivered results yet (e.g., SavedVar-restored filter toggles
+    -- before first load).
     self:SetData(self.unfilteredRecordIDs or {})
 end
 
@@ -894,16 +862,12 @@ addon:RegisterInternalEvent("DATA_LOADED", function(recordCount)
     end
 end)
 
-function Grid:MergeResults(listA, listB)
-    return MergeAugmentedCandidateList(listA, listB)
-end
-
 local function GetSearchText()
     return addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
 end
 
 -- Supplement native searcher results with client-side text search matches.
--- MergeResults preserves the native head order and only appends unseen client
+-- MergeCandidates preserves the native head order and only appends unseen client
 -- hits at the tail. Under native sorts the appended
 -- tail is unsorted relative to the head, but fallbackRecords items have no
 -- valid native position anyway (Blizzard's searcher omits them), so appending
@@ -934,7 +898,7 @@ local function AddClientMatches(recordIDs, searchText)
         clientIDs = addon:SearchByText(searchText)
         addon:RetryVendorNames()
     end
-    return Grid:MergeResults(recordIDs, addon.Filters:FilterBySearcherRules(clientIDs))
+    return MergeCandidates(recordIDs, addon.Filters:FilterBySearcherRules(clientIDs))
 end
 
 -- The searcher's own results on screen and the query they answer, so new client-side

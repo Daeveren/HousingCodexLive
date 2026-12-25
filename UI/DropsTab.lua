@@ -92,7 +92,7 @@ local function SourceHeaderMatchesSearch(sourceData, searchText, category)
     end
 
     local catInfo = DropsTab.cfg.getCategoryInfo(category)
-    return catInfo and MatchesSearch(addon.L[catInfo.labelKey], searchText) or false
+    return catInfo and addon:LabelMatchesSearch(catInfo.labelKey, searchText) or false
 end
 
 local function SetDropRowPrice(row, decorId, cost)

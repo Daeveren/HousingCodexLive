@@ -44,4 +44,4 @@ The **Progress** tab breaks down your visible collection by source, expansion, c
 
 ## Help and feedback
 
-Type `/hc help` for the command list, `/hc welcome` to reopen the introduction, or `/hc whatsnew` for the feature showcase. If the catalog fails to load, `/hc retry` starts a fresh load. For a bug report, include the output of `/hc version` and any catalog diagnostics it prints. [Report an issue or request a feature](https://github.com/Daeveren/HousingCodexLive/issues).
+Type `/hc help` for the command list or `/hc welcome` to reopen the introduction. If the catalog fails to load, `/hc retry` starts a fresh load. For a bug report, include the output of `/hc version` and any catalog diagnostics it prints. [Report an issue or request a feature](https://github.com/Daeveren/HousingCodexLive/issues).

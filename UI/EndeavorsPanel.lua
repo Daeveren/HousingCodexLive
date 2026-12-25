@@ -290,6 +290,7 @@ end
 
 local function FadeFrameBackdrop(targetAlpha, duration)
     if not frame then return end
+    if backdropFadeDriver then backdropFadeDriver:SetScript("OnUpdate", nil) end
     local startAlpha = frameBackdropAlpha
     if math.abs(startAlpha - targetAlpha) < 0.01 then
         SetFrameBackdropAlpha(targetAlpha)
@@ -326,6 +327,7 @@ end
 
 local function SlideContentBackdrop(targetY, duration)
     if not contentBackdrop then return end
+    if contentBackdropDriver then contentBackdropDriver:SetScript("OnUpdate", nil) end
     local startY = contentBackdropTopOffset
     if math.abs(startY - targetY) < 0.5 then
         SetContentBackdropTop(targetY)
@@ -611,7 +613,8 @@ local function StopTypewriterAnimation(row)
 end
 
 local function StartTypewriterAnimation(row, taskID, fullText, r, g, b, alpha)
-    local totalChars = strlenutf8(fullText)
+    local chars = addon.SplitUTF8Chars(fullText)
+    local totalChars = #chars
     if totalChars == 0 then
         row.nameText:SetText(fullText)
         return
@@ -626,7 +629,6 @@ local function StartTypewriterAnimation(row, taskID, fullText, r, g, b, alpha)
         row.typewriterDriver = CreateFrame("Frame", nil, row)
     end
 
-    local byteLen = #fullText
     local lastCharsShown = 0
     row.typewriterDriver:SetScript("OnUpdate", function(self, dt)
         elapsed = elapsed + dt
@@ -640,19 +642,7 @@ local function StartTypewriterAnimation(row, taskID, fullText, r, g, b, alpha)
         -- Skip SetText if no new character this frame
         if charsToShow == lastCharsShown then return end
         lastCharsShown = charsToShow
-        -- Walk bytes once to find the byte offset for charsToShow UTF-8 characters
-        local count = 0
-        local i = 1
-        while i <= byteLen and count < charsToShow do
-            local byte = fullText:byte(i)
-            if byte >= 0xF0 then i = i + 4
-            elseif byte >= 0xE0 then i = i + 3
-            elseif byte >= 0xC0 then i = i + 2
-            else i = i + 1
-            end
-            count = count + 1
-        end
-        row.nameText:SetText(fullText:sub(1, i - 1))
+        row.nameText:SetText(table.concat(chars, "", 1, charsToShow))
     end)
 end
 
@@ -917,13 +907,7 @@ local function CreateConfigFrame()
     ---------- General ----------
     yOfs = CreateSectionHeader(cf, "ENDEAVORS_OPT_SECTION_GENERAL", yOfs)
 
-    local enableCheck = addon:CreateCheckbox(cf)
-    enableCheck:SetPoint("TOPLEFT", 10, yOfs)
-    enableCheck.Text:SetFontObject(addon:GetFontObject("GameFontNormal"))
-    addon:RegisterFontString(enableCheck.Text, "GameFontNormal")
-    enableCheck.Text:SetTextColor(0.9, 0.9, 0.9)
-    enableCheck.Text:SetText(L["ENDEAVORS_OPT_ENABLED"])
-    enableCheck:SetChecked(db.enabled)
+    local enableCheck = CreateConfigCheckbox(cf, "ENDEAVORS_OPT_ENABLED", "ENDEAVORS_OPT_ENABLED_TIP", "enabled", yOfs, 10)
     enableCheck:SetScript("OnClick", function(self)
         db.enabled = self:GetChecked()
         if db.enabled then
@@ -933,13 +917,6 @@ local function CreateConfigFrame()
             EP:TryHide()
         end
     end)
-    enableCheck:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(L["ENDEAVORS_OPT_ENABLED_TIP"])
-        GameTooltip:Show()
-    end)
-    enableCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    cf.enableCheck = enableCheck
 
     ---------- House XP ----------
     yOfs = yOfs - 38
@@ -951,8 +928,6 @@ local function CreateConfigFrame()
     yOfs = yOfs - 22
     local xpPct = CreateConfigCheckbox(cf, "ENDEAVORS_OPT_SHOW_XP_PCT", "ENDEAVORS_OPT_SHOW_XP_PCT_TIP", "showXPPct", yOfs, 30)
 
-    SetCheckboxEnabled(xpText, db.showHouseXP)
-    SetCheckboxEnabled(xpPct, db.showHouseXP)
     WireParentCheckbox(xpParent, { xpText, xpPct })
 
     ---------- Endeavor Progress ----------
@@ -965,8 +940,6 @@ local function CreateConfigFrame()
     yOfs = yOfs - 22
     local endPct = CreateConfigCheckbox(cf, "ENDEAVORS_OPT_SHOW_ENDEAVOR_PCT", "ENDEAVORS_OPT_SHOW_ENDEAVOR_PCT_TIP", "showEndeavorPct", yOfs, 30)
 
-    SetCheckboxEnabled(endText, db.showEndeavorProgress)
-    SetCheckboxEnabled(endPct, db.showEndeavorProgress)
     WireParentCheckbox(endParent, { endText, endPct })
 
     -- Dedicated handler: wire showEndeavorProgress toggle to data lifecycle
@@ -1537,6 +1510,7 @@ function EP:UpdateLayout()
         ResetBarLayout()
         if frame.iconFrame then frame.iconFrame:Hide() end
         if contentBackdrop then contentBackdrop:Hide() end
+        if titleBarVisible then FadeFrameBackdrop(1, CONST.TITLE_FADE_IN) end
         local titleOnlyHeight = ST(CONST.TITLE_BAR_HEIGHT) + S(12)
         frame:SetHeight(titleOnlyHeight)
         AnimateWidth(S(CONST.PANEL_WIDTH))
@@ -1556,6 +1530,9 @@ function EP:UpdateLayout()
         end
         -- Show content backdrop (rounded contour) and hide main frame backdrop
         if contentBackdrop then
+            -- A fade-out or slide still running from the last time would hide or move it
+            if contentBackdrop.fadeDriver then contentBackdrop.fadeDriver:SetScript("OnUpdate", nil) end
+            if contentBackdropDriver then contentBackdropDriver:SetScript("OnUpdate", nil) end
             SetContentBackdropTop(0)
             contentBackdrop:SetAlpha(1)
             contentBackdrop:Show()
@@ -1589,6 +1566,8 @@ function EP:UpdateLayout()
                 end
             end)
         end
+        -- The main backdrop is back in step with the title bar, which stays up under the mouse
+        if titleBarVisible then FadeFrameBackdrop(1, CONST.TITLE_FADE_IN) end
         ScheduleHideTitleBar()
     end
 
@@ -1740,8 +1719,11 @@ function EP:TryShow()
     end
 
     UpdateScaleFactors()
-    frame:Show()
-    SetFrameBackdropAlpha(1)
+    -- Also runs on a visible panel (house XP updates), which keeps the backdrop it has
+    if not frame:IsShown() then
+        frame:Show()
+        SetFrameBackdropAlpha(1)
+    end
     self:Refresh()
 
     -- Auto-hide title bar: 6s grace period on first show (login), 2s after mouseover thereafter
@@ -1797,6 +1779,7 @@ function EP:TryHide()
     -- Reset bar layout to stacked
     isTaskExpanded = false
     tasksCollapsed = false
+    if contentBackdrop then contentBackdrop:Hide() end
     ResetBarLayout()
 
     -- Reset typewriter tracking (new tasks in next neighborhood get fresh animation)
@@ -1851,7 +1834,7 @@ addon:RegisterInternalEvent("ENDEAVORS_HOUSE_LEVEL_UPDATED", function()
     end
 end)
 
-addon:RegisterInternalEvent("ENDEAVORS_INITIATIVE_UPDATED", function(hasChanges)
+local function OnInitiativeUpdated(hasChanges)
     if hasChanges then tasksCollapsed = false end
 
     if EP:ShouldShow() and (not frame or not frame:IsShown()) then
@@ -1862,16 +1845,11 @@ addon:RegisterInternalEvent("ENDEAVORS_INITIATIVE_UPDATED", function(hasChanges)
             OnTaskProgressActivity()
         end
     end
-end)
+end
 
+addon:RegisterInternalEvent("ENDEAVORS_INITIATIVE_UPDATED", OnInitiativeUpdated)
 addon:RegisterInternalEvent("ENDEAVORS_TASK_COMPLETED", function()
-    tasksCollapsed = false
-    if EP:ShouldShow() and (not frame or not frame:IsShown()) then
-        EP:TryShow()
-    elseif frame and frame:IsShown() then
-        EP:Refresh()
-        OnTaskProgressActivity()
-    end
+    OnInitiativeUpdated(true)
 end)
 
 --------------------------------------------------------------------------------

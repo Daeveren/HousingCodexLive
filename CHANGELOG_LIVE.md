@@ -2,6 +2,24 @@
 
 All notable changes to Housing Codex.
 
+**4.1.1** (2026-12-25)
+
+**Changed**
+- Improved translations for all non-English clients, now including Spanish, Portuguese, Italian, Korean and Traditional Chinese
+- Lists now sort by the translated name for non-English clients
+- The world map's zone panel no longer lists quest decor only the other faction can earn
+- Updated garrison and Highmountain decor vendor locations
+- Updated quest decor sources
+- Codebase improvements in order to make the addon run smoother
+
+**Fixed**
+- Fixes for keyboard input in combat while a Housing Codex window is open
+- The All / Incomplete / Complete filter in each tab is now remembered after a relog or reloadui
+- Quests and treasure hunts now show in the zone panel the first time you open the map
+- Turning off the Housing Codex icon no longer hides the green checkmarks at vendors and on bag items
+- Fixed missing icons on some decor without a 3D preview
+- Fixed the Endeavors panel background sometimes disappearing
+
 **4.1.0** (2026-12-23)
 
 **Added**

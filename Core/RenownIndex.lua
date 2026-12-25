@@ -405,37 +405,7 @@ function addon:HasMetStandingRequirement(factionID)
     local sourceData = self.RenownSourceData and self.RenownSourceData[factionID]
     if not sourceData or not sourceData.requiredStanding then return false end
 
-    local standing = self:GetFactionStandingInfo(factionID)
-    if not standing or not standing.isUnlocked then return false end
-
-    local required = sourceData.requiredStanding
-    local kind = sourceData.kind
-
-    if kind == "standard" then
-        -- Compare reaction values: Friendly=5, Honored=6, Revered=7, Exalted=8
-        local reqReaction = STANDING_REACTION[required]
-        local curReaction = standing.reaction
-        if reqReaction and curReaction then
-            return curReaction >= reqReaction
-        end
-        return standing.isMaxed
-    elseif kind == "renown" then
-        -- Use raw numeric level from standing struct (locale-independent)
-        local reqLevel = tonumber(required:match("%d+"))
-        local curLevel = standing.renownLevel
-        if reqLevel and curLevel then
-            return curLevel >= reqLevel
-        end
-        return standing.isMaxed
-    elseif kind == "friendship" then
-        local reqLevel = sourceData.requiredRankLevel or tonumber(required:match("%d+"))
-        if reqLevel and standing.currentRankLevel then
-            return standing.currentRankLevel >= reqLevel
-        end
-        return standing.isMaxed
-    end
-
-    return false
+    return self:HasMetItemStandingRequirement(factionID, sourceData.requiredStanding, sourceData.requiredRankLevel)
 end
 
 -- Why the current character's faction can never buy a one-faction reward or use a
@@ -531,9 +501,9 @@ end
 -- Alphabetical by the displayed name: the localized name, so non-English clients see
 -- their own order, else the scraped English label.
 local function SortFactionsByName(factions)
-    table.sort(factions, function(a, b)
-        return (a.localizedLabel or a.label or "") < (b.localizedLabel or b.label or "")
-    end)
+    addon:SortByName(factions,
+        function(faction) return faction.localizedLabel or faction.label end,
+        function(faction) return faction.factionID end)
 end
 
 function addon:BuildRenownIndex()
