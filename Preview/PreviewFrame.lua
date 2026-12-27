@@ -474,12 +474,16 @@ end
 function Preview:GetSelectionContextKey(recordID)
     local vendorDetails = GetSelectedVendorDecorDetails(recordID)
     if vendorDetails then
+        -- The clicked place decides what the waypoint button does
+        local location = addon.VendorsTab.selectedVendorLocation
         return "VENDORS:"
             .. tostring(vendorDetails.contextKind or "unknown")
             .. ":"
             .. tostring(vendorDetails.npcId)
             .. ":"
             .. (vendorDetails.zoneName or "")
+            .. ":"
+            .. (location and table.concat({ location.uiMapId, location.x, location.y }, ",") or "")
             .. ":"
             .. tostring(recordID)
     end
@@ -1206,7 +1210,7 @@ function Preview:UpdateActionButtons(record)
     -- Vendors tab: all items use vendor waypoint tracking
     if vendorsTab and recordID then
         local canTrack = vendorsTab:CanVendorTrackDecor(npcId, zoneName)
-        addon:ApplyTrackButtonState(self.trackButton, canTrack, canTrack and vendorsTab:IsVendorDecorTracked(npcId, recordID), true)
+        addon:ApplyTrackButtonState(self.trackButton, canTrack, canTrack and vendorsTab:IsVendorDecorTracked(npcId, recordID, zoneName), true)
     else
         -- Native tracking behavior on non-Vendors tabs
         local canTrack = record and record.isTrackable
@@ -1248,7 +1252,7 @@ function Preview:ShowTrackButtonTooltip(btn)
     if vendorsTab and recordID then
         if not vendorsTab:CanVendorTrackDecor(npcId, zoneName) then
             addon:ShowTrackTooltip(btn, L["VENDORS_ACTION_TRACK"], L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"], 1, 0.5, 0.5)
-        elseif vendorsTab:IsVendorDecorTracked(npcId, recordID) then
+        elseif vendorsTab:IsVendorDecorTracked(npcId, recordID, zoneName) then
             addon:ShowTrackTooltip(btn, L["VENDORS_ACTION_UNTRACK"], L["VENDORS_ACTION_UNTRACK_TOOLTIP"], 1, 1, 1)
         else
             addon:ShowTrackTooltip(btn, L["VENDORS_ACTION_TRACK"], L["VENDORS_ACTION_TRACK_TOOLTIP"], 1, 1, 1)
@@ -1282,6 +1286,12 @@ end
 function Preview:ShowDecor(recordID)
     if not self.frame then
         self:Create()
+    end
+
+    -- A tab or a saved selection can hand back an item hidden since it was picked
+    if not addon:ShouldDisplayDecor(recordID) then
+        self:ClearModel()
+        return
     end
 
     local record = addon:ResolveRecord(recordID)

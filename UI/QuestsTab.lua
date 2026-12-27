@@ -1028,14 +1028,14 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
         -- Retry the legacy-profile reward adoption: Show() may have run before the
         -- index existed (restored tab on a slow login), leaving it unresolved.
         NormalizeSavedQuestSelection(QuestsTab)
-        QuestsTab:RefreshDisplay()
+        QuestsTab:RedrawSelected()
     end
 end)
 
 local function RefreshQuestSelection()
     if QuestsTab:IsShown() then
         NormalizeSavedQuestSelection(QuestsTab)
-        QuestsTab:RefreshDisplay()
+        QuestsTab:RedrawSelected()
     end
 end
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, RefreshQuestSelection)
@@ -1055,9 +1055,7 @@ local function DebouncedQuestRefresh()
     if questRefreshTimer then questRefreshTimer:Cancel() end
     questRefreshTimer = C_Timer.NewTimer(CONSTS.TIMER.QUEST_REFRESH_DEBOUNCE, function()
         questRefreshTimer = nil
-        if QuestsTab:IsShown() then
-            QuestsTab:RefreshDisplay()
-        end
+        QuestsTab:RedrawSelected()
     end)
 end
 

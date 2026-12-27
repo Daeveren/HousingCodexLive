@@ -238,12 +238,13 @@ end
 
 -- Hook merchant frame
 function MerchantOverlay:HookMerchantFrame()
-    if type(MerchantFrame_UpdateMerchantInfo) == "function" then
-        hooksecurefunc("MerchantFrame_UpdateMerchantInfo", function()
+    -- The redraw both merchant pages go through: the sale page's own function never runs for Buyback
+    if type(MerchantFrame_Update) == "function" then
+        hooksecurefunc("MerchantFrame_Update", function()
             self:ScheduleUpdateMerchantButtons()
         end)
     end
-    addon:Debug("MerchantOverlay: Hooked MerchantFrame_UpdateMerchantInfo")
+    addon:Debug("MerchantOverlay: Hooked MerchantFrame_Update")
 end
 
 -- Initialize

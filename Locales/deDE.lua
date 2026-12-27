@@ -248,6 +248,8 @@ L["OPTIONS_PRESS_KEY"] = "Taste drücken..."
 L["OPTIONS_UNBIND_TOOLTIP"] = "Rechtsklick zum Aufheben der Tastenbelegung"
 L["OPTIONS_KEYBIND_HINT"] = "Klicken, um eine Taste festzulegen. Rechtsklick zum Löschen. ESC zum Abbrechen."
 L["OPTIONS_KEYBIND_CONFLICT"] = "„%s“ ist bereits mit „%s“ belegt.\n\nMöchtest du die Taste für Housing Codex verwenden?"
+L["OPTIONS_KEYBIND_FAILED"] = "WoW hat die Änderung nicht angenommen. Deine Tastenbelegung bleibt wie zuvor."
+L["OPTIONS_KEYBIND_RESTORE_FAILED"] = "WoW hat die Änderung nicht angenommen, und deine alte Tastenbelegung konnte nicht wiederhergestellt werden. Bitte prüfe die Tastaturbelegung."
 
 --------------------------------------------------------------------------------
 -- Slash Command Help

@@ -10,8 +10,15 @@ local CONTEXT_PLOT = "plot"
 local CONTEXT_OUTDOOR = "outdoor"
 local CONTEXT_PLOTS_BY_ID = "plotsByID"
 local CONTEXT_KNOWN_PLOTS = "knownPlots"
+local LISTED_GUID_CONFLICT = "current house GUID conflicts with owned house list"
+local SAVED_GUID_CONFLICT = "current house GUID conflicts with saved row"
+local HELD_BY_PARTIAL_LIST = "saved row waits for a complete owned house list"
+local HOUSE_LABEL_FIELDS = { "houseName", "ownerName", "neighborhoodName" }
+local CONFLICT_LIST_REQUEST_INTERVAL = 30 -- seconds
+local lastConflictListRequestAt = nil
 local levelRequestTimes = {}
 local ownedCompositeKeys = {}
+local heldCompositeKeys = {} -- rows the last list left undecided
 local houseGUIDToComposite = {}
 local previousHouseGUIDComposites = {}
 local poisonedHouseGUIDs = {}
@@ -38,7 +45,9 @@ local budgetCaptureDiagnosticReasons = {
     ["current neighborhood conflicts with current house info"] = true,
     ["unresolved current house identity"] = true,
     ["owned house identity not confirmed"] = true,
-    ["current house GUID conflicts with owned house list"] = true,
+    [LISTED_GUID_CONFLICT] = true,
+    [SAVED_GUID_CONFLICT] = true,
+    [HELD_BY_PARTIAL_LIST] = true,
     ["resolved house identity mismatch"] = true,
 }
 local MigratePlacementBudgetIdentity
@@ -204,6 +213,12 @@ local function IsSecretValue(value)
     return type(issecretvalue) == "function" and issecretvalue(value)
 end
 
+-- Nil unless the game gave a real, readable house ID that is safe to compare.
+local function GetUsableHouseGUID(houseGUID)
+    if IsSecretValue(houseGUID) or houseGUID == "" then return nil end
+    return houseGUID
+end
+
 local function GetCurrentContext()
     if not C_Housing then return nil end
     if C_Housing.IsInsideHouse and C_Housing.IsInsideHouse() then
@@ -318,6 +333,18 @@ local function IsVisitingAnotherPlayersHousing()
         and insideOwnHouseCheck() ~= true
 end
 
+local function HasHouseGUID(plotInfo)
+    return type(plotInfo) == "table" and plotInfo.houseGUID ~= nil and plotInfo.houseGUID ~= ""
+end
+
+-- A capture never replaces a saved row: the current-house read can lag behind the
+-- owned list, so only a list may decide that a plot now holds another house.
+local function ContradictsSavedRow(plotKey, houseGUID)
+    local db = GetBudgetDB()
+    local plotInfo = db and NormalizeKnownPlots(db)[plotKey]
+    return HasHouseGUID(plotInfo) and plotInfo.houseGUID ~= houseGUID
+end
+
 local function GetOwnedBudgetContext()
     if not C_Housing then return false, nil, nil, "housing API unavailable" end
 
@@ -349,13 +376,18 @@ local function GetOwnedBudgetContext()
     if not HasOwnedHouseIdentity(houseInfo) then
         return false, houseInfo, houseKey, "owned house identity not confirmed"
     end
-    local houseGUID = type(houseInfo) == "table" and houseInfo.houseGUID or nil
-    local mappedIdentity
-    if not IsSecretValue(houseGUID) and houseGUID ~= nil and houseGUID ~= "" then
-        mappedIdentity = houseGUIDToComposite[houseGUID]
+    if heldCompositeKeys[houseKey] then
+        return false, houseInfo, houseKey, HELD_BY_PARTIAL_LIST
     end
-    if mappedIdentity and mappedIdentity ~= houseKey then
-        return false, houseInfo, houseKey, "current house GUID conflicts with owned house list"
+    local houseGUID = GetUsableHouseGUID(houseInfo.houseGUID)
+    if houseGUID then
+        local mappedIdentity = houseGUIDToComposite[houseGUID]
+        if mappedIdentity and mappedIdentity ~= houseKey then
+            return false, houseInfo, houseKey, LISTED_GUID_CONFLICT
+        end
+        if ContradictsSavedRow(houseKey, houseGUID) then
+            return false, houseInfo, houseKey, SAVED_GUID_CONFLICT
+        end
     end
     return true, houseInfo, houseKey
 end
@@ -368,10 +400,6 @@ local function DebugBudgetCaptureBlock(reason)
 
     lastBudgetCaptureBlockReason = reason
     addon:Debug("Placement budget capture paused: " .. reason)
-end
-
-local function HasHouseGUID(plotInfo)
-    return type(plotInfo) == "table" and plotInfo.houseGUID ~= nil and plotInfo.houseGUID ~= ""
 end
 
 local function SetBudgetIdentity(budgets, identityKey)
@@ -824,7 +852,7 @@ local function RememberHouseInfo(db, houseInfo, markVisited)
     local knownPlots = NormalizeKnownPlots(db)
     local plotInfo = knownPlots[plotKey]
     local changed = false
-    local incomingHouseGUID = houseInfo.houseGUID
+    local incomingHouseGUID = GetUsableHouseGUID(houseInfo.houseGUID)
     local refreshRequired = false
     if IsValidKnownPlot(plotInfo) and HasHouseGUID(plotInfo)
         and incomingHouseGUID ~= nil and incomingHouseGUID ~= ""
@@ -861,17 +889,13 @@ local function RememberHouseInfo(db, houseInfo, markVisited)
         changed = true
     end
 
-    if plotInfo.houseName ~= houseInfo.houseName then
-        plotInfo.houseName = houseInfo.houseName
-        changed = true
-    end
-    if plotInfo.ownerName ~= houseInfo.ownerName then
-        plotInfo.ownerName = houseInfo.ownerName
-        changed = true
-    end
-    if plotInfo.neighborhoodName ~= houseInfo.neighborhoodName then
-        plotInfo.neighborhoodName = houseInfo.neighborhoodName
-        changed = true
+    -- The game may leave a label out of a reply; that never clears a saved one
+    for _, field in ipairs(HOUSE_LABEL_FIELDS) do
+        local label = houseInfo[field]
+        if label ~= nil and plotInfo[field] ~= label then
+            plotInfo[field] = label
+            changed = true
+        end
     end
     if plotInfo.neighborhoodGUID ~= houseInfo.neighborhoodGUID then
         plotInfo.neighborhoodGUID = houseInfo.neighborhoodGUID
@@ -1136,11 +1160,8 @@ local function IsZeroReadConfirmed(plotKey, context, maxBudget)
     lastZeroSignals.unmasked = unmaskedZero
     lastZeroSignals.placed = nothingPlaced
     if unmaskedZero ~= true or nothingPlaced ~= true then
-        pendingZeroConfirmation = {
-            plotKey = plotKey,
-            context = context,
-            max = maxBudget,
-        }
+        -- A rejected reading is not a sighting: the next zero starts over.
+        pendingZeroConfirmation = nil
         return false
     end
 
@@ -1178,6 +1199,22 @@ local function SnapshotMatchesCapture(snapshot, spent, maxBudget, updatedAt, ide
         and snapshot.identityKey == identityKey
 end
 
+-- Throttled because the reply schedules captures, which would ask again while
+-- the two reads still disagree. Leaves the current ownership data in place.
+local function RequestOwnedHousesAfterConflict()
+    if not C_Housing or type(C_Housing.GetPlayerOwnedHouses) ~= "function" then return end
+
+    local now = GetServerTime and GetServerTime()
+    if type(now) ~= "number" then return end
+    if lastConflictListRequestAt and now - lastConflictListRequestAt < CONFLICT_LIST_REQUEST_INTERVAL then
+        return
+    end
+
+    -- Stamp first, in case the reply arrives during the call and re-enters here.
+    lastConflictListRequestAt = now
+    C_Housing.GetPlayerOwnedHouses()
+end
+
 local function CaptureBudget()
     if not addon.db or not C_Housing then return false end
     local isOwnedContext, houseInfo, ownedHouseKey, blockReason = GetOwnedBudgetContext()
@@ -1186,12 +1223,17 @@ local function CaptureBudget()
         -- must not let a stale first sighting instantly confirm a new one.
         pendingZeroConfirmation = nil
         DebugBudgetCaptureBlock(blockReason)
+        if blockReason == LISTED_GUID_CONFLICT or blockReason == SAVED_GUID_CONFLICT
+            or blockReason == HELD_BY_PARTIAL_LIST then
+            RequestOwnedHousesAfterConflict()
+        end
         return false
     end
-    lastBudgetCaptureBlockReason = nil
 
     local db = GetBudgetDB()
     if not db then return false end
+
+    lastBudgetCaptureBlockReason = nil
 
     local plotKey, metadataChanged = RememberHouseInfo(db, houseInfo, true)
     if not plotKey or plotKey ~= ownedHouseKey then
@@ -1205,6 +1247,7 @@ local function CaptureBudget()
 
     local context = GetCurrentContext()
     if not context or not C_HousingDecor then
+        pendingZeroConfirmation = nil
         if changed then
             addon:FireEvent(addon.Events.PLACEMENT_BUDGET_UPDATED)
         end
@@ -1212,6 +1255,7 @@ local function CaptureBudget()
     end
 
     if not C_HousingDecor.HasMaxPlacementBudget or not C_HousingDecor.HasMaxPlacementBudget() then
+        pendingZeroConfirmation = nil
         if changed then
             addon:FireEvent(addon.Events.PLACEMENT_BUDGET_UPDATED)
         end
@@ -1221,6 +1265,7 @@ local function CaptureBudget()
     local spent = C_HousingDecor.GetSpentPlacementBudget and C_HousingDecor.GetSpentPlacementBudget()
     local maxBudget = C_HousingDecor.GetMaxPlacementBudget and C_HousingDecor.GetMaxPlacementBudget()
     if type(spent) ~= "number" or type(maxBudget) ~= "number" or maxBudget <= 0 then
+        pendingZeroConfirmation = nil
         if changed then
             addon:FireEvent(addon.Events.PLACEMENT_BUDGET_UPDATED)
         end
@@ -1229,6 +1274,7 @@ local function CaptureBudget()
 
     local now = GetServerTime and GetServerTime()
     if type(now) ~= "number" then
+        pendingZeroConfirmation = nil
         if changed then
             addon:FireEvent(addon.Events.PLACEMENT_BUDGET_UPDATED)
         end
@@ -1350,11 +1396,12 @@ local function ScheduleCaptureBudget()
     local generation = captureScheduleGeneration
     CancelScheduledCaptures()
 
-    local function Schedule(slot, delay)
+    local function Schedule(slot, delay, afterCapture)
         captureTimers[slot] = C_Timer.NewTimer(delay, function()
             captureTimers[slot] = nil
             if generation == captureScheduleGeneration then
                 CaptureBudgetAndRefresh()
+                if afterCapture then afterCapture() end
             end
         end)
     end
@@ -1362,7 +1409,13 @@ local function ScheduleCaptureBudget()
     local timers = addon.CONSTANTS.TIMER
     Schedule("debounce", timers.BUDGET_CAPTURE_DEBOUNCE)
     Schedule("shortRetry", timers.BUDGET_CAPTURE_RETRY_SHORT)
-    Schedule("longRetry", timers.BUDGET_CAPTURE_RETRY_LONG)
+    Schedule("longRetry", timers.BUDGET_CAPTURE_RETRY_LONG, function()
+        -- A zero needs a second sighting. If the last retry saw the first one,
+        -- read once more instead of waiting for an unrelated event.
+        if pendingZeroConfirmation and generation == captureScheduleGeneration then
+            Schedule("zeroConfirm", timers.BUDGET_CAPTURE_RETRY_LONG)
+        end
+    end)
 end
 
 local function CancelCurrentHouseInfoRequestTimeout()
@@ -1454,6 +1507,93 @@ local function ScheduleOwnedHouseListRetry(generation)
     end)
 end
 
+-- The house ID the list gives for each plot, and whether every entry has one of
+-- its own.
+local function ReadListedHouseGUIDs(houseInfos, houseGUIDCounts)
+    local listedHouseGUIDs = {}
+    local everyEntryNamed = true
+    for _, houseInfo in ipairs(houseInfos) do
+        local houseGUID = type(houseInfo) == "table" and GetUsableHouseGUID(houseInfo.houseGUID) or nil
+        if not houseGUID or houseGUIDCounts[houseGUID] ~= 1 then
+            everyEntryNamed = false
+        end
+        local plotKey = GetHouseKey(houseInfo)
+        if plotKey and houseGUID then
+            listedHouseGUIDs[plotKey] = houseGUID
+        end
+    end
+    return listedHouseGUIDs, everyEntryNamed
+end
+
+local function FindChangedHousePlots(knownPlots, listedHouseGUIDs)
+    local changedPlotKeys = {}
+    for plotKey, houseGUID in pairs(listedHouseGUIDs) do
+        local plotInfo = knownPlots[plotKey]
+        if HasHouseGUID(plotInfo) and plotInfo.houseGUID ~= houseGUID then
+            changedPlotKeys[#changedPlotKeys + 1] = plotKey
+        end
+    end
+    return changedPlotKeys
+end
+
+-- True when the changed plots hold the same set of IDs as before, only dealt out
+-- differently. The player still owns all of those houses on the same plots.
+local function IsHouseGUIDExchange(knownPlots, listedHouseGUIDs, changedPlotKeys)
+    if #changedPlotKeys < 2 then return false end
+
+    local previousGUIDs = {}
+    for _, plotKey in ipairs(changedPlotKeys) do
+        local houseGUID = knownPlots[plotKey].houseGUID
+        if previousGUIDs[houseGUID] then return false end
+        previousGUIDs[houseGUID] = true
+    end
+    for _, plotKey in ipairs(changedPlotKeys) do
+        if not previousGUIDs[listedHouseGUIDs[plotKey]] then return false end
+    end
+    return true
+end
+
+local function IsHeldByAnotherSavedRow(knownPlots, plotKey, houseGUID)
+    for otherPlotKey, plotInfo in pairs(knownPlots) do
+        if otherPlotKey ~= plotKey and plotInfo.houseGUID == houseGUID then
+            return true
+        end
+    end
+    return false
+end
+
+-- Runs before any row is compared one by one, which would archive each half of an
+-- exchange. Returns the plots to leave untouched and whether an ID was rewritten.
+local function ReconcileHouseGUIDs(knownPlots, listedHouseGUIDs, isClearList)
+    local heldPlotKeys = {}
+    local changedPlotKeys = FindChangedHousePlots(knownPlots, listedHouseGUIDs)
+
+    if isClearList then
+        if not IsHouseGUIDExchange(knownPlots, listedHouseGUIDs, changedPlotKeys) then
+            return heldPlotKeys, false
+        end
+        for _, plotKey in ipairs(changedPlotKeys) do
+            knownPlots[plotKey].houseGUID = listedHouseGUIDs[plotKey]
+            levelRequestTimes[plotKey] = nil
+            if addon.Trace then
+                addon:Trace("placement.list.guid-exchange", "composite", plotKey,
+                    "guid", listedHouseGUIDs[plotKey])
+            end
+        end
+        pendingZeroConfirmation = nil
+        return heldPlotKeys, true
+    end
+
+    -- Possibly one half of an exchange: wait for a complete list. An ID no saved
+    -- row holds is not held, so a house that never lists fully cannot block this.
+    for _, plotKey in ipairs(changedPlotKeys) do
+        if IsHeldByAnotherSavedRow(knownPlots, plotKey, listedHouseGUIDs[plotKey]) then
+            heldPlotKeys[plotKey] = true
+        end
+    end
+    return heldPlotKeys, false
+end
+
 local function SyncKnownPlots(houseInfos)
     if type(houseInfos) ~= "table" then
         addon:Debug("Ignoring invalid owned house list payload")
@@ -1478,8 +1618,8 @@ local function SyncKnownPlots(houseInfos)
             hasUnsafeOwnedIdentity = true
         end
 
-        local houseGUID = type(houseInfo) == "table" and houseInfo.houseGUID or nil
-        if houseGUID ~= nil and houseGUID ~= "" then
+        local houseGUID = type(houseInfo) == "table" and GetUsableHouseGUID(houseInfo.houseGUID) or nil
+        if houseGUID then
             houseGUIDCounts[houseGUID] = (houseGUIDCounts[houseGUID] or 0) + 1
             if identityKey then
                 houseGUIDCompositeCandidates[houseGUID] = identityKey
@@ -1526,6 +1666,7 @@ local function SyncKnownPlots(houseInfos)
         end
     end
     ownedCompositeKeys = nextOwnedCompositeKeys
+    heldCompositeKeys = {}
     houseGUIDToComposite = nextHouseGUIDToComposite
     ownedHouseListReady = true
 
@@ -1538,6 +1679,11 @@ local function SyncKnownPlots(houseInfos)
     local knownPlots = NormalizeKnownPlots(db)
     local seen = {}
     local changed = normalizedChanged == true
+    local listedHouseGUIDs, everyEntryNamed = ReadListedHouseGUIDs(houseInfos, houseGUIDCounts)
+    local heldPlotKeys, exchanged = ReconcileHouseGUIDs(knownPlots, listedHouseGUIDs,
+        everyEntryNamed and not hasUnsafeOwnedIdentity)
+    heldCompositeKeys = heldPlotKeys
+    changed = changed or exchanged
     for _, houseInfo in ipairs(houseInfos) do
         -- Mark seen from the house identity itself, independently of whether
         -- RememberHouseInfo accepted the row. It declines an unfetched
@@ -1549,7 +1695,8 @@ local function SyncKnownPlots(houseInfos)
             seen[identityKey] = true
         end
 
-        if not identityKey or not ambiguousCompositeKeys[identityKey] then
+        if not identityKey
+            or not (ambiguousCompositeKeys[identityKey] or heldPlotKeys[identityKey]) then
             local plotKey, houseChanged = RememberHouseInfo(db, houseInfo, false)
             if plotKey then
                 seen[plotKey] = true

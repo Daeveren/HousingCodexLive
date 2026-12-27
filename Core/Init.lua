@@ -312,6 +312,7 @@ addon.CONSTANTS = {
         BUDGET_OWNED_LIST_FALLBACK_DELAY = 10.0,
         ITEM_LINK_LOAD_TIMEOUT = 2.0,     -- Fall back to plain text when item data never loads
         ITEM_COST_NAME_REFRESH_DEBOUNCE = 0.1, -- Coalesce item-cost name loads before a list refresh
+        DREAMSURGE_CHECK_DELAY = 5.0,     -- Coalesce map-event updates before looking for the Dreamsurge
         LIMITED_EVENTS_CHECK_DELAY = 2.0, -- Coalesce login, travel and calendar events before a calendar read
         LIMITED_EVENTS_LOGIN_RETRY = 10.0, -- Re-check during the login window while something is not ready
         LIMITED_EVENTS_RETRY = 60.0,      -- Re-check later on while today's calendar cannot be read in full
@@ -464,6 +465,7 @@ addon.Events = {
     WISHLIST_CHANGED                = "WISHLIST_CHANGED",
     DECOR_VISIBILITY_CHANGED        = "DECOR_VISIBILITY_CHANGED",
     TAB_CHANGED                     = "TAB_CHANGED",
+    MAIN_FRAME_SHOWN                = "MAIN_FRAME_SHOWN",
     FILTER_CHANGED                  = "FILTER_CHANGED",
     CATEGORY_CACHE_INVALIDATED      = "CATEGORY_CACHE_INVALIDATED",
     SUBCATEGORY_CACHE_INVALIDATED   = "SUBCATEGORY_CACHE_INVALIDATED",
@@ -481,6 +483,7 @@ addon.Events = {
     ENDEAVORS_INITIATIVE_UPDATED    = "ENDEAVORS_INITIATIVE_UPDATED",
     ENDEAVORS_TASK_COMPLETED        = "ENDEAVORS_TASK_COMPLETED",
     VENDOR_NAMES_LOADED             = "VENDOR_NAMES_LOADED",  -- localized vendor names missing from the search index arrived
+    VENDOR_MOVED                    = "VENDOR_MOVED",  -- (npcID) a seller who follows an event is in another zone
     LIMITED_EVENTS_CHANGED          = "LIMITED_EVENTS_CHANGED",  -- a holiday or Timewalking week started, ended or lost a day
     ITEM_COST_NAME_LOADED           = "ITEM_COST_NAME_LOADED",  -- (itemID) an item-cost name became readable
 }
@@ -770,14 +773,17 @@ function addon:VendorDecorHasCurrencyMatching(vendorData, decorId, predicate, co
     return ForEachVendorDecorCurrencyKey(self, vendorData, decorId, predicate, context)
 end
 
+-- The callback's second value is the text fit for a chat draft: the real link, a plain [Name]
+-- for a record with no item, or nil when the item's link did not load.
 function addon:GetDecorLink(recordID, callback)
     local record = recordID and self:GetRecord(recordID)
-    local fallback = string.format("|cFFFFD100[%s]|r", record and record.name or addon.L["UNKNOWN"])
+    local name = record and record.name or addon.L["UNKNOWN"]
+    local fallback = string.format("|cFFFFD100[%s]|r", name)
     local itemID = record and record.itemID
 
     -- ContinueOnItemLoad raises for an item that does not exist
     if type(itemID) ~= "number" or itemID == 0 or not C_Item.DoesItemExistByID(itemID) then
-        callback(fallback)
+        callback(fallback, "[" .. name .. "]")
         return
     end
 
@@ -785,7 +791,7 @@ function addon:GetDecorLink(recordID, callback)
     local function Finish(link)
         if done then return end
         done = true
-        callback(link or fallback)
+        callback(link or fallback, link)
     end
 
     local item = Item:CreateFromItemID(itemID)
@@ -968,6 +974,17 @@ local SEARCH_PUNCTUATION_REPLACEMENTS = {
     ["\226\128\175"] = " ",
 }
 
+-- Text with none of these first bytes holds none of the sequences above, so it can skip
+-- the replacements. Built from the table so a new entry is never missed.
+local SEARCH_PUNCTUATION_LEADS = ""
+for source in pairs(SEARCH_PUNCTUATION_REPLACEMENTS) do
+    local lead = source:sub(1, 1):gsub("^%W", "%%%0")
+    if not SEARCH_PUNCTUATION_LEADS:find(lead, 1, true) then
+        SEARCH_PUNCTUATION_LEADS = SEARCH_PUNCTUATION_LEADS .. lead
+    end
+end
+SEARCH_PUNCTUATION_LEADS = "[" .. SEARCH_PUNCTUATION_LEADS .. "]"
+
 -- strlower changes only A-Z. The other letters of the supported languages: Latin ones lose
 -- their accent, so "e" finds every accented e and the other way round; Cyrillic capitals
 -- become lowercase.
@@ -998,8 +1015,10 @@ end
 -- match a plain query (yen malone).
 function addon:NormalizeSearchText(text)
     local normalized = tostring(text or "")
-    for source, replacement in pairs(SEARCH_PUNCTUATION_REPLACEMENTS) do
-        normalized = normalized:gsub(source, replacement)
+    if normalized:find(SEARCH_PUNCTUATION_LEADS) then
+        for source, replacement in pairs(SEARCH_PUNCTUATION_REPLACEMENTS) do
+            normalized = normalized:gsub(source, replacement)
+        end
     end
     normalized = normalized:gsub('"', "")
     return FoldSearchLetters(strtrim(normalized))
@@ -2195,19 +2214,40 @@ function addon:ShowURLPopup(url, anchorButton)
     popup:Show()
 end
 
+local function IsChatLocked()
+    return C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+end
+
+-- Not ChatFrameUtil.InsertLink: it also accepts a link for the auction house, macro and recipe
+-- search boxes. Opening chat with text replaces a half-typed message, so only when none is open.
+local function InsertIntoChat(text)
+    -- The override is the Communities chat box, from its first use until its window closes
+    local editBox = ChatFrameUtil.GetChatFocusOverride() or ChatFrameUtil.GetActiveWindow()
+    if editBox then
+        editBox:SetFocus()
+        editBox:HighlightText(0, 0) -- the Communities box selects its text on focus; Insert would replace it
+        editBox:Insert(text)
+    else
+        ChatFrameUtil.OpenChat(text)
+    end
+end
+
 -- Shared action: insert item link into chat (real hyperlink when itemID exists)
 function addon:InsertItemChatLink(recordID)
     local record = recordID and self:GetRecord(recordID)
     if not record then return end
-    self:GetDecorLink(recordID, function(link)
-        ChatFrameUtil.OpenChat("")
-        C_Timer.After(0, function()
-            if ChatFrameUtil.InsertLink(link) then
-                addon:Print(addon.L["LINK_INSERTED"])
-            else
-                addon:Print(addon.L["LINK_ERROR"])
-            end
-        end)
+    if IsChatLocked() then
+        self:Print(self.L["LINK_ERROR"])
+        return
+    end
+    self:GetDecorLink(recordID, function(_, chatText)
+        -- Checked again: the item can load after a lockdown has begun
+        if not chatText or IsChatLocked() then
+            addon:Print(addon.L["LINK_ERROR"])
+            return
+        end
+        InsertIntoChat(chatText)
+        addon:Print(addon.L["LINK_INSERTED"])
     end)
 end
 

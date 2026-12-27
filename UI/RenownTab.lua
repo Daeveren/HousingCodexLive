@@ -889,22 +889,18 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
         if not addon.renownIndexBuilt then
             addon:BuildRenownIndex()
         end
-        RenownTab:RefreshDisplay()
+        RenownTab:RedrawSelected()
     end
 end)
 
 RenownTab:RegisterOwnershipRefresh(function() RenownTab:RefreshDisplay() end)
 
 addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function()
-    if RenownTab:IsShown() then
-        RenownTab:RefreshDisplay()
-    end
+    RenownTab:RedrawSelected()
 end)
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
-    if RenownTab:IsShown() then
-        RenownTab:RefreshDisplay()
-    end
+    RenownTab:RedrawSelected()
 end)
 
 addon.MainFrame:RegisterContentAreaInitializer("RenownTab", "RENOWN", function(contentArea)

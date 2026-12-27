@@ -802,15 +802,13 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
     addon:BuildAchievementIndex()
     if AchievementsTab:IsShown() then
         addon:BuildAchievementHierarchy()
-        AchievementsTab:RefreshDisplay()
+        AchievementsTab:RedrawSelected()
     end
 end)
 
 -- Shared handler for events that require rebuilding achievement displays
 local function RefreshAchievementDisplays()
-    if AchievementsTab:IsShown() then
-        AchievementsTab:RefreshDisplay()
-    end
+    AchievementsTab:RedrawSelected()
 end
 
 addon:RegisterInternalEvent("ACHIEVEMENT_COMPLETION_CHANGED", RefreshAchievementDisplays)

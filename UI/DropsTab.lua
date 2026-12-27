@@ -225,7 +225,7 @@ DropsTab:RegisterTabVisibility("DROPS")
 addon:RegisterInternalEvent("DATA_LOADED", function()
     if DropsTab:IsShown() and not addon.dropIndexBuilt then
         addon:BuildDropIndex()
-        DropsTab:RefreshDisplay()
+        DropsTab:RedrawSelected()
     end
 end)
 

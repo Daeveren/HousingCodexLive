@@ -432,7 +432,7 @@ function addon:GetZoneDecorItems(mapID)
     local seenRecords = {}  -- Deduplicate across sources
 
     -- Helper: add a decor item to a target list with deduplication
-    local function AddItem(targetList, recordID, sourceName, sourceId, cityName)
+    local function AddItem(targetList, recordID, sourceName, sourceId, cityName, location)
         if seenRecords[recordID] then return end
         seenRecords[recordID] = true
         local record = self:ResolveRecord(recordID)
@@ -444,6 +444,7 @@ function addon:GetZoneDecorItems(mapID)
             sourceId = sourceId,
             isCollected = record and record.isCollected or false,
             cityName = cityName,
+            location = location, -- where this zone's seller stands; vendors only
         })
     end
 
@@ -458,7 +459,7 @@ function addon:GetZoneDecorItems(mapID)
             if vendor and vendor.decorIds and not self:IsOtherFactionVendor(vendorPin.faction) then
                 local mainNpcId = self:GetMainVendorNPCID(vendorPin.npcId)
                 for _, decorId in ipairs(vendor.decorIds) do
-                    AddItem(result.vendors, decorId, vendorPin.npcName, mainNpcId, cityName)
+                    AddItem(result.vendors, decorId, vendorPin.npcName, mainNpcId, cityName, vendorPin)
                 end
             end
         end

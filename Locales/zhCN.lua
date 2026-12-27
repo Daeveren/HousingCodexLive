@@ -247,6 +247,8 @@ L["OPTIONS_PRESS_KEY"] = "请按一个键..."
 L["OPTIONS_UNBIND_TOOLTIP"] = "右键点击取消绑定"
 L["OPTIONS_KEYBIND_HINT"] = "点击设置按键，右键点击清除绑定，按 Esc 取消。"
 L["OPTIONS_KEYBIND_CONFLICT"] = "“%s”已被绑定到“%s”。\n\n是否要将其重新分配给 Housing Codex？"
+L["OPTIONS_KEYBIND_FAILED"] = "游戏未接受此次更改，你的快捷键保持不变。"
+L["OPTIONS_KEYBIND_RESTORE_FAILED"] = "游戏未接受此次更改，且无法恢复原来的快捷键。请检查按键绑定设置。"
 
 --------------------------------------------------------------------------------
 -- Slash Command Help

@@ -303,34 +303,84 @@ function TabBaseMixin:WireSearchBox(searchBox)
 end
 
 --------------------------------------------------------------------------------
+-- Player Visibility
+--------------------------------------------------------------------------------
+
+-- The selected tab stays IsShown() while the main window is closed, so ask the window too
+function TabBaseMixin:IsVisibleToPlayer()
+    return self:IsShown() and addon.MainFrame:IsShown()
+end
+
+-- Redraw now if the player can see the tab; otherwise once, when they next do
+function TabBaseMixin:RefreshWhenSeen(redraw)
+    if self:IsVisibleToPlayer() then
+        redraw()
+    else
+        self.ownershipDirty = true
+    end
+end
+
+-- For the selected tab only: another tab redraws in its own Show()
+function TabBaseMixin:RedrawSelected()
+    if self:IsShown() then
+        self:RefreshWhenSeen(function() self:RefreshDisplay() end)
+    end
+end
+
+--------------------------------------------------------------------------------
 -- Ownership Refresh Helper
 --------------------------------------------------------------------------------
+
+local ownershipTabs = {}
+
+-- A catalog reload out of sight leaves a list built before it out of date. Registered once here,
+-- ahead of the tabs' own DATA_LOADED handlers
+addon:RegisterInternalEvent("DATA_LOADED", function()
+    for _, tab in ipairs(ownershipTabs) do
+        if tab.frame and not tab:IsVisibleToPlayer() then tab.ownershipDirty = true end
+    end
+end)
 
 -- Register debounced RECORD_OWNERSHIP_UPDATED handler for a tab
 -- @param refreshFn: function to call when ownership changes affect this tab
 function TabBaseMixin:RegisterOwnershipRefresh(refreshFn)
     local ownershipRefreshTimer = nil
     self.ownershipRefreshFn = refreshFn
+    ownershipTabs[#ownershipTabs + 1] = self
+
+    local function CancelTimer()
+        if ownershipRefreshTimer then
+            ownershipRefreshTimer:Cancel()
+            ownershipRefreshTimer = nil
+        end
+    end
+
+    local function Refresh()
+        self.ownershipDirty = nil
+        refreshFn()
+    end
 
     addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged, updateKind)
         if collectionStateChanged == false then return end
-        if not self:IsShown() then self.ownershipDirty = true; return end
+        CancelTimer()
 
-        if updateKind == "targeted" then
-            if ownershipRefreshTimer then ownershipRefreshTimer:Cancel() end
+        if updateKind == "targeted" and self:IsVisibleToPlayer() then
+            -- Marked now, so reopening or switching back before the timer redraws at once
+            self.ownershipDirty = true
             ownershipRefreshTimer = C_Timer.NewTimer(CONSTS.TIMER.OWNERSHIP_REFRESH_DEBOUNCE, function()
                 ownershipRefreshTimer = nil
-                if self:IsShown() then
-                    refreshFn()
-                end
+                if self.ownershipDirty then self:RefreshWhenSeen(Refresh) end
             end)
         else
-            if ownershipRefreshTimer then
-                ownershipRefreshTimer:Cancel()
-                ownershipRefreshTimer = nil
-            end
-            refreshFn()
+            self:RefreshWhenSeen(Refresh)
         end
+    end)
+
+    -- Opening the window fires no TAB_CHANGED for the tab already selected
+    addon:RegisterInternalEvent(addon.Events.MAIN_FRAME_SHOWN, function()
+        if not (self.ownershipDirty and self:IsVisibleToPlayer()) then return end
+        CancelTimer()
+        Refresh()
     end)
 end
 
@@ -1222,9 +1272,7 @@ end
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
     for _, tab in ipairs({ addon.DropsTab, addon.PvPTab }) do
-        if tab and tab.IsShown and tab:IsShown() then
-            tab:RefreshDisplay()
-        end
+        if tab and tab.RedrawSelected then tab:RedrawSelected() end
     end
 end)
 

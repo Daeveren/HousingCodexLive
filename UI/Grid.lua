@@ -622,13 +622,21 @@ local function SortByField(recordIDs, fieldName)
     end)
 end
 
--- Apply client-side sorting for non-native sort types
+-- Apply client-side sorting: the addon's own sort types, and A-Z, whose native order does not
+-- cover the IDs the addon appends
 function Grid:ApplyClientSideSort(recordIDs, sortType)
     if not recordIDs or #recordIDs == 0 then return recordIDs end
 
     local fieldName = CLIENT_SORT_FIELDS[sortType]
     if fieldName then
         SortByField(recordIDs, fieldName)
+    elseif sortType == CONSTS.SORT_NATIVE_ALPHA then
+        addon:SortByName(recordIDs,
+            function(recordID)
+                local record = addon:GetRecord(recordID)
+                return record and record.name
+            end,
+            function(recordID) return recordID end)
     end
 
     return recordIDs
@@ -720,7 +728,7 @@ function Grid:SetData(recordIDs)
 
     -- Apply post-search filters and build element data
     local sortType = addon:GetSortType()
-    local needsSort = sortType >= CONSTS.CUSTOM_SORT_THRESHOLD
+    local needsSort = sortType >= CONSTS.CUSTOM_SORT_THRESHOLD or sortType == CONSTS.SORT_NATIVE_ALPHA
 
     local filteredIDs, elements
 
@@ -868,11 +876,12 @@ end
 
 -- Supplement native searcher results with client-side text search matches.
 -- MergeCandidates preserves the native head order and only appends unseen client
--- hits at the tail. Under native sorts the appended
+-- hits at the tail. Under native sorts other than A-Z the appended
 -- tail is unsorted relative to the head, but fallbackRecords items have no
 -- valid native position anyway (Blizzard's searcher omits them), so appending
 -- them is strictly additive — the alternative is invisibility.
--- Client sorts (sortType >= CUSTOM_SORT_THRESHOLD) get a post-merge re-sort in Grid:SetData.
+-- A-Z and the client sorts (sortType >= CUSTOM_SORT_THRESHOLD) get a post-merge re-sort in
+-- Grid:SetData.
 -- An exact patch version like 12.0.7 matches Added in patch metadata; any other query is
 -- looked up word by word in every text the addon knows for a decor (BuildWordIndex).
 -- '|' separates alternatives, which only the native search understands.

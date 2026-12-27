@@ -192,16 +192,14 @@ PvPTab:RegisterTabVisibility("PVP")
 addon:RegisterInternalEvent("DATA_LOADED", function()
     if PvPTab:IsShown() and not addon.pvpIndexBuilt then
         addon:BuildPvPIndex()
-        PvPTab:RefreshDisplay()
+        PvPTab:RedrawSelected()
     end
 end)
 
 PvPTab:RegisterOwnershipRefresh(function() PvPTab:RefreshDisplay() end)
 
 addon:RegisterInternalEvent("ACHIEVEMENT_COMPLETION_CHANGED", function()
-    if PvPTab:IsShown() then
-        PvPTab:RefreshDisplay()
-    end
+    PvPTab:RedrawSelected()
 end)
 
 addon.MainFrame:RegisterContentAreaInitializer("PvPTab", "PVP", function(contentArea)

@@ -337,9 +337,11 @@ local function NormalizeWishlistSearch(text)
     return normalized
 end
 
-local function GetColumnCount(container, tileSize)
-    local width = container and container:GetWidth() or 0
-    if width <= 0 then width = DEFAULT_WIDTH - PREVIEW_WIDTH - GRID_OUTER_PAD * 2 - 20 end
+local function GetColumnCount(scrollBox, tileSize)
+    local width = scrollBox and scrollBox:GetWidth()
+    if (type(issecretvalue) == "function" and issecretvalue(width)) or not width or width <= 0 then
+        width = DEFAULT_WIDTH - PREVIEW_WIDTH - GRID_OUTER_PAD * 2 - 20
+    end
     return math.max(1, math.floor((width + GRID_CELL_GAP) / (tileSize + GRID_CELL_GAP)))
 end
 
@@ -866,7 +868,7 @@ end
 function WishlistFrame:BuildWishlistElements(recordIDs)
     local L = addon.L
     local elements = {}
-    local columns = GetColumnCount(self.gridContainer, self.tileSize)
+    local columns = GetColumnCount(self.scrollBox, self.tileSize)
     local db = GetWishlistDB()
     local grouped = db and db.groupBySource == true
 
@@ -1080,15 +1082,10 @@ end
 -- Refreshes only when the record now shown is the one waiting for that item's name.
 local function RefreshPreviewForNativeSourceItem(itemID)
     if WishlistFrame.pendingNativeSourceItemID ~= itemID then return end
-    local currentRecordID = WishlistFrame.currentRecordID
-    if not currentRecordID then return end
+    if not WishlistFrame.currentRecordID then return end
 
-    if WishlistFrame.frame and WishlistFrame.frame:IsShown() then
-        WishlistFrame:ShowPreview(currentRecordID)
-    else
-        -- ShowPreview does nothing while hidden; Show() refreshes the kept preview instead
-        WishlistFrame.previewNameArrivedWhileHidden = true
-    end
+    -- Does nothing while the window is hidden; Show() draws the kept item again
+    WishlistFrame:ShowPreview(WishlistFrame.currentRecordID)
 end
 
 function WishlistFrame:ShowPreview(recordID)
@@ -1096,7 +1093,8 @@ function WishlistFrame:ShowPreview(recordID)
     if not self.frame or not self.frame:IsShown() then return end
 
     local L = addon.L
-    local record = addon:GetRecord(recordID)
+    -- Every way into the panel comes through here, so hidden items are refused here
+    local record = addon:ShouldDisplayDecor(recordID) and addon:GetRecord(recordID)
 
     if not record then
         self:ClearPreview()
@@ -1224,19 +1222,13 @@ function WishlistFrame:Show()
     if self.selectedRecordID and not addon:IsWishlisted(self.selectedRecordID) then
         self.selectedRecordID = nil
         self:RefreshTileSelection()
-        self:ClearPreview()
     end
 
     self.frame:Show()
     self.frame:Raise()
 
-    -- An item name that loaded while the window was closed could not refresh the kept preview
-    if self.previewNameArrivedWhileHidden then
-        self.previewNameArrivedWhileHidden = nil
-        if self.currentRecordID then
-            self:ShowPreview(self.currentRecordID)
-        end
-    end
+    -- Read the kept item again: it may have changed, been removed or been hidden meanwhile
+    self:ShowPreview(self.selectedRecordID)
 
     return true
 end
@@ -1348,14 +1340,20 @@ addon:RegisterInternalEvent("WISHLIST_CHANGED", function(recordID, isWishlisted)
     end
 end)
 
-addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function(recordID)
-    if WishlistFrame:IsShown() then
-        WishlistFrame:RefreshData()
-        if WishlistFrame.currentRecordID
-            and (not recordID or WishlistFrame.currentRecordID == recordID)
-            and not addon:ShouldDisplayDecor(WishlistFrame.currentRecordID) then
-            WishlistFrame:SelectRecord(nil)
-        end
+addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
+    if not WishlistFrame:IsShown() then return end
+    WishlistFrame:RefreshData()
+
+    local selectedID = WishlistFrame.selectedRecordID
+    if selectedID and not addon:ShouldDisplayDecor(selectedID) then
+        WishlistFrame.selectedRecordID = nil
+        WishlistFrame:RefreshTileSelection()
+    end
+
+    -- Leave a preview that is still allowed alone, so its model does not reload
+    local currentID = WishlistFrame.currentRecordID
+    if not currentID or not addon:ShouldDisplayDecor(currentID) then
+        WishlistFrame:ShowPreview(WishlistFrame.selectedRecordID)
     end
 end)
 

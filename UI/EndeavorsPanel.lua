@@ -530,7 +530,9 @@ local function AddTaskTooltipLines(taskData)
 
     if rewardQuestID > 0 then
         GameTooltip_AddBlankLineToTooltip(GameTooltip)
-        GameTooltip_AddQuestRewardsToTooltip(GameTooltip, rewardQuestID, TOOLTIP_QUEST_REWARDS_STYLE_INITIATIVE_TASK)
+        -- The game scales some rewards per task; without the task the amounts differ from the Dashboard
+        local context = type(taskID) == "number" and { initiativeTaskID = taskID } or nil
+        GameTooltip_AddQuestRewardsToTooltip(GameTooltip, rewardQuestID, TOOLTIP_QUEST_REWARDS_STYLE_INITIATIVE_TASK, context)
     end
 
     if taskID and not completed then
@@ -1038,6 +1040,17 @@ end
 -- Frame Creation
 --------------------------------------------------------------------------------
 
+-- Puts a bar back to its resting text once nothing hovers it
+local function ClearBarHover(valueFS, pctFS, showText, showPct)
+    valueFS.hovered = nil
+    if showText then return end
+    valueFS:Hide()
+    if showPct and pctFS.storedPct then
+        pctFS:SetText(pctFS.storedPct)
+        pctFS:Show()
+    end
+end
+
 local function CreateEndeavorsFrame()
     if frame then return frame end
     UpdateScaleFactors()
@@ -1227,6 +1240,7 @@ local function CreateEndeavorsFrame()
     xpContainer:EnableMouse(true)
     xpContainer:SetScript("OnEnter", function(self)
         ShowTitleBar()
+        xpValueText.hovered = true
         if not db.showXPText and xpValueText.storedText then
             xpValueText:SetText(xpValueText.storedText)
             xpValueText:Show()
@@ -1266,14 +1280,10 @@ local function CreateEndeavorsFrame()
     xpContainer:SetScript("OnLeave", function()
         GameTooltip:Hide()
         ScheduleHideTitleBar()
-        if not db.showXPText then
-            xpValueText:Hide()
-            -- Restore pct text if enabled
-            if db.showXPPct and xpPctText.storedPct then
-                xpPctText:SetText(xpPctText.storedPct)
-                xpPctText:Show()
-            end
-        end
+        ClearBarHover(xpValueText, xpPctText, db.showXPText, db.showXPPct)
+    end)
+    xpContainer:SetScript("OnHide", function()
+        ClearBarHover(xpValueText, xpPctText, db.showXPText, db.showXPPct)
     end)
     xpContainer:SetScript("OnMouseUp", function(_, button)
         if button ~= "LeftButton" then return end
@@ -1325,6 +1335,7 @@ local function CreateEndeavorsFrame()
     endeavorContainer:SetScript("OnEnter", function(self)
         ShowTitleBar()
         ShowEndeavorTooltip(self)
+        endeavorValueText.hovered = true
         if not db.showEndeavorText and endeavorValueText.storedText then
             endeavorValueText:SetText(endeavorValueText.storedText)
             endeavorValueText:Show()
@@ -1335,14 +1346,10 @@ local function CreateEndeavorsFrame()
     endeavorContainer:SetScript("OnLeave", function()
         GameTooltip:Hide()
         ScheduleHideTitleBar()
-        if not db.showEndeavorText then
-            endeavorValueText:Hide()
-            -- Restore pct text if enabled
-            if db.showEndeavorPct and endeavorPctText.storedPct then
-                endeavorPctText:SetText(endeavorPctText.storedPct)
-                endeavorPctText:Show()
-            end
-        end
+        ClearBarHover(endeavorValueText, endeavorPctText, db.showEndeavorText, db.showEndeavorPct)
+    end)
+    endeavorContainer:SetScript("OnHide", function()
+        ClearBarHover(endeavorValueText, endeavorPctText, db.showEndeavorText, db.showEndeavorPct)
     end)
     endeavorContainer:SetScript("OnMouseUp", function(_, button)
         if button ~= "LeftButton" then return end
@@ -1589,7 +1596,7 @@ end
 local function UpdateBarTexts(valueFS, pctFS, showText, showPct, text, pctStr)
     valueFS.storedText = text
     local valueShown = false
-    if showText and text and text ~= "" then
+    if (showText or valueFS.hovered) and text and text ~= "" then
         valueFS:SetText(text)
         valueFS:Show()
         valueShown = true
@@ -1660,6 +1667,7 @@ function EP:UpdateEndeavorBar()
     if not info then
         endeavorValueText.storedText = nil
         endeavorValueText:Hide()
+        endeavorPctText.storedPct = nil
         endeavorPctText:Hide()
         SetBarProgress(endeavorBarFill, endeavorBarBg, 0, 1)
         return

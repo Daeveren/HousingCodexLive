@@ -56,12 +56,14 @@ VendorsTab.noExpansionState = nil
 VendorsTab.selectedExpansionKey = nil
 VendorsTab.selectedVendorNpcId = nil
 VendorsTab.selectedVendorZoneName = nil
+VendorsTab.selectedVendorLocation = nil  -- where the player clicked this seller on the world map
 VendorsTab.selectedDecorId = nil
 VendorsTab.hoverVendorNpcId = nil
 VendorsTab.hoverVendorZoneName = nil
 VendorsTab.hoverDecorId = nil
 VendorsTab.activeTrackedNpcId = nil
 VendorsTab.activeTrackedDecorId = nil
+VendorsTab.activeTrackedLocation = nil  -- the place marked, which can belong to the seller's other NPC ID
 VendorsTab.waypointListenerRegistered = false
 VendorsTab.onUserWaypointUpdated = nil
 
@@ -117,7 +119,6 @@ function VendorsTab:Show()
 
     local saved = GetVendorsDB()
     if saved then
-        -- Expanded zones persist across sessions
         self.selectedExpansionKey = saved.selectedExpansionKey
         self:SetCompletionFilter(saved.completionFilter or "all", skipRefresh)
     end
@@ -317,6 +318,21 @@ function VendorsTab:GetCurrencyFilterOptions()
     return options or {}
 end
 
+-- The clicked place's own zone when it is not the one the seller is listed under, else nil
+local function GetClickedZoneName(npcId, zoneName)
+    local clicked = VendorsTab:GetClickedLocation(npcId, zoneName)
+    local listed = clicked and addon:GetNPCLocationForZone(npcId, zoneName)
+    local clickedRoot = listed and addon:GetZoneRootMapID(clicked.uiMapId)
+    if not clickedRoot or clickedRoot == addon:GetZoneRootMapID(listed.uiMapId) then return nil end
+    local mapInfo = C_Map.GetMapInfo(clickedRoot)
+    return mapInfo and mapInfo.name
+end
+
+-- The zone to name for a seller's row: the one its waypoint goes to
+local function GetVendorZoneLabel(npcId, zoneName)
+    return GetClickedZoneName(npcId, zoneName) or (zoneName and addon:GetLocalizedZoneName(zoneName)) or nil
+end
+
 function VendorsTab:GetSelectedVendorDecorDetails(recordID)
     if not recordID then return nil end
 
@@ -370,7 +386,7 @@ function VendorsTab:GetSelectedVendorDecorDetails(recordID)
         vendorName = addon:GetLocalizedNPCName(vendorData.npcId, vendorData.npcName)
             or vendorData.npcName
             or addon.L["VENDOR_UNKNOWN"],
-        zoneName = zoneName and addon:GetLocalizedZoneName(zoneName) or nil,
+        zoneName = GetVendorZoneLabel(npcId, zoneName),
         cost = cost,
         currencyName = currencyName,
         costComponents = costComponents,
@@ -778,6 +794,7 @@ function VendorsTab:SelectExpansion(expansionKey, skipVendorBuild)
         end
         self.selectedVendorNpcId = nil
         self.selectedVendorZoneName = nil
+        self.selectedVendorLocation = nil
         self.selectedDecorId = nil
         self:ClearHoverVendorDecor()
         addon:FireEvent("RECORD_SELECTED", nil)
@@ -987,8 +1004,9 @@ end
 
 -- Explicit group picks are idempotent. Ordinary row clicks still toggle.
 function VendorsTab:HandleItemSelection(params)
-    local deselect = not params.fromGroup and self:IsSelectedVendor(params)
-        and self.selectedDecorId == params.decorId
+    local sameVendor = self:IsSelectedVendor(params)
+    local deselect = not params.fromGroup and sameVendor and self.selectedDecorId == params.decorId
+    if deselect or not sameVendor then self.selectedVendorLocation = nil end
     if params.expansionKey ~= self.selectedExpansionKey then
         local previous = self.selectedExpansionKey
         SaveExpansion(params.expansionKey)
@@ -1321,7 +1339,7 @@ local function GetVendorTrackingChatDetails(npcId, zoneName)
 
     local zoneCache = addon.vendorZoneCache and addon.vendorZoneCache[npcId]
     zoneName = zoneName or (zoneCache and zoneCache.zoneName)
-    zoneName = zoneName and addon:GetLocalizedZoneName(zoneName)
+    zoneName = GetVendorZoneLabel(npcId, zoneName)
     if not zoneName or zoneName == "" then
         zoneName = L["VENDORS_UNKNOWN_ZONE"]
     end
@@ -1344,9 +1362,17 @@ local function PrintVendorTrackingMessage(messageKey, npcId, rowZoneName)
     addon:Print(message)
 end
 
-function VendorsTab:GetVendorTrackPoint(npcId, preferredZoneName)
-    -- For multi-location vendors, prefer the location matching the row's zone context
-    local locData = addon:GetNPCLocationForZone(npcId, preferredZoneName)
+-- The place the player opened this seller from on the world map, or nil. A seller can stand in
+-- several zones and be listed under one, so the row alone cannot tell.
+function VendorsTab:GetClickedLocation(npcId, zoneName)
+    if npcId ~= self.selectedVendorNpcId or zoneName ~= self.selectedVendorZoneName then return nil end
+    return self.selectedVendorLocation
+end
+
+function VendorsTab:GetVendorTrackPoint(npcId, preferredZoneName, location)
+    -- For multi-location vendors, take the given or clicked location, else the one matching the row's zone
+    local locData = location or self:GetClickedLocation(npcId, preferredZoneName)
+        or addon:GetNPCLocationForZone(npcId, preferredZoneName)
 
     if not locData or not addon.IsValidMapId(locData.uiMapId) or not addon.HasValidCoordinates(locData) then
         return nil, nil, "VENDOR_NO_LOCATION"
@@ -1371,56 +1397,34 @@ function VendorsTab:CanVendorTrackDecor(npcId, preferredZoneName)
     return point ~= nil
 end
 
-function VendorsTab:IsCurrentWaypointForVendor(npcId)
-    if not npcId then return false end
+-- location: a map ID with coordinates in percent, as the seller data lists them
+function VendorsTab:IsWaypointAt(location)
+    if not location or not addon.HasValidCoordinates(location) then return false end
 
-    local locations = addon:GetNPCLocations(npcId)
-    if not locations then return false end
-
-    -- TomTom mode: compare against module state
+    local mapID, x, y
     if addon.Waypoints and addon.Waypoints:IsTomTomActive() then
         local active = addon.Waypoints:GetActive()
-        if not active then return false end
-        for _, locData in ipairs(locations) do
-            if active.mapID == locData.uiMapId and addon.HasValidCoordinates(locData) then
-                local vendorX = locData.x / 100
-                local vendorY = locData.y / 100
-                if math.abs(active.x - vendorX) <= WAYPOINT_MATCH_EPSILON
-                    and math.abs(active.y - vendorY) <= WAYPOINT_MATCH_EPSILON then
-                    return true
-                end
-            end
-        end
-        return false
-    end
-
-    -- Native mode
-    if not C_Map.HasUserWaypoint() then return false end
-    local point = C_Map.GetUserWaypoint()
-    if not point then return false end
-
-    for _, locData in ipairs(locations) do
-        if point.uiMapID == locData.uiMapId and addon.HasValidCoordinates(locData) then
-            local x, y = GetWaypointXY(point)
-            if x and y then
-                local vendorX = locData.x / 100
-                local vendorY = locData.y / 100
-                if math.abs(x - vendorX) <= WAYPOINT_MATCH_EPSILON
-                    and math.abs(y - vendorY) <= WAYPOINT_MATCH_EPSILON then
-                    return true
-                end
-            end
+        if active then mapID, x, y = active.mapID, active.x, active.y end
+    elseif C_Map.HasUserWaypoint() then
+        local point = C_Map.GetUserWaypoint()
+        if point then
+            mapID = point.uiMapID
+            x, y = GetWaypointXY(point)
         end
     end
-    return false
+    if not x or not y or mapID ~= location.uiMapId then return false end
+
+    return math.abs(x - location.x / 100) <= WAYPOINT_MATCH_EPSILON
+        and math.abs(y - location.y / 100) <= WAYPOINT_MATCH_EPSILON
 end
 
-function VendorsTab:IsVendorDecorTracked(npcId, decorId)
+-- True when the waypoint is at the very place tracking this row would mark
+function VendorsTab:IsVendorDecorTracked(npcId, decorId, zoneName)
     if not npcId or not decorId then return false end
+    if self.activeTrackedNpcId ~= npcId or self.activeTrackedDecorId ~= decorId then return false end
 
-    return self.activeTrackedNpcId == npcId
-        and self.activeTrackedDecorId == decorId
-        and self:IsCurrentWaypointForVendor(npcId)
+    local _, location = self:GetVendorTrackPoint(npcId, zoneName)
+    return self:IsWaypointAt(location)
 end
 
 function VendorsTab:HasActiveVendorTracking()
@@ -1456,6 +1460,7 @@ function VendorsTab:ClearVendorTrackedState()
     local oldDecorId = self.activeTrackedDecorId
     self.activeTrackedNpcId = nil
     self.activeTrackedDecorId = nil
+    self.activeTrackedLocation = nil
     addon:FireEvent("VENDOR_TRACKING_CHANGED", oldNpcId, oldDecorId, false)
     self:EnsureWaypointListenerState()
 end
@@ -1466,7 +1471,7 @@ function VendorsTab:ReconcileVendorTrackingWithWaypoint()
         return
     end
 
-    if not self:IsCurrentWaypointForVendor(self.activeTrackedNpcId) then
+    if not self:IsWaypointAt(self.activeTrackedLocation) then
         self:ClearVendorTrackedState()
     end
 end
@@ -1477,7 +1482,7 @@ function VendorsTab:ToggleVendorDecorTracking(npcId, decorId, zoneName)
 
     self:ReconcileVendorTrackingWithWaypoint()
 
-    if self:IsVendorDecorTracked(npcId, decorId) then
+    if self:IsVendorDecorTracked(npcId, decorId, zoneName) then
         addon.Waypoints:Clear({ owner = WAYPOINT_OWNER_VENDOR_TRACKING })
         self:ClearVendorTrackedState()
         PrintVendorTrackingMessage("VENDORS_TRACKING_STOPPED", npcId, zoneName)
@@ -1501,16 +1506,18 @@ function VendorsTab:ToggleVendorDecorTracking(npcId, decorId, zoneName)
 
     self.activeTrackedNpcId = npcId
     self.activeTrackedDecorId = decorId
+    self.activeTrackedLocation = locData
     addon:FireEvent("VENDOR_TRACKING_CHANGED", npcId, decorId, true)
     self:EnsureWaypointListenerState()
     PrintVendorTrackingMessage("VENDORS_TRACKING_STARTED", npcId, zoneName)
 end
 
 -- keepMapClosed: the caller is on the world map already, so don't move it to the vendor
-function VendorsTab:SetWaypoint(npcId, npcName, zoneName, keepMapClosed)
+-- location: the exact place to mark, for a caller that already knows where this seller stands
+function VendorsTab:SetWaypoint(npcId, npcName, zoneName, keepMapClosed, location)
     local L = addon.L
     npcName = addon:GetLocalizedNPCName(npcId, npcName)
-    local point, locData, errorKey = self:GetVendorTrackPoint(npcId, zoneName)
+    local point, locData, errorKey = self:GetVendorTrackPoint(npcId, zoneName, location)
     if not point then
         addon:Print(L[errorKey] or L["VENDOR_MAP_RESTRICTED"])
         return
@@ -1570,10 +1577,25 @@ function VendorsTab:ToggleZone(expansionKey, zoneName)
     self:RebuildKeepingScroll()
 end
 
--- Returns zoneName, expansionKey for a vendor NavigateToVendor can open, or nil
-local function GetVendorNavigationTarget(npcId)
+-- Returns zoneName, expansionKey for a vendor NavigateToVendor can open, or nil.
+-- A seller listed under several zones opens the one whose location is in mapID's zone.
+local function GetVendorNavigationTarget(npcId, mapID)
     local zoneCache = npcId and addon.vendorZoneCache and addon.vendorZoneCache[npcId]
     if not zoneCache or not zoneCache.zoneName or not zoneCache.expansionKey then return nil end
+
+    local rootMapID = mapID and addon:GetZoneRootMapID(mapID)
+    if rootMapID then
+        for _, expansionKey in ipairs(addon:GetSortedVendorExpansions()) do
+            for _, zoneName in ipairs(addon:GetSortedVendorZones(expansionKey)) do
+                for _, vendorData in ipairs(addon:GetVendorsForZone(expansionKey, zoneName)) do
+                    local location = vendorData.npcId == npcId and addon:GetNPCLocationForZone(npcId, zoneName)
+                    if location and addon:GetZoneRootMapID(location.uiMapId) == rootMapID then
+                        return zoneName, expansionKey
+                    end
+                end
+            end
+        end
+    end
     return zoneCache.zoneName, zoneCache.expansionKey
 end
 
@@ -1587,8 +1609,8 @@ function VendorsTab:ResetFiltersForNavigation(filter)
     self:SetCompletionFilter(filter or "all", true)
 end
 
-function VendorsTab:NavigateToVendor(npcId)
-    local zoneName, expansionKey = GetVendorNavigationTarget(npcId)
+function VendorsTab:NavigateToVendor(npcId, location)
+    local zoneName, expansionKey = GetVendorNavigationTarget(npcId, location and location.uiMapId)
     if not zoneName then return end
 
     self:ResetFiltersForNavigation()
@@ -1615,6 +1637,7 @@ function VendorsTab:NavigateToVendor(npcId)
         if firstDecorId then
             self.selectedVendorNpcId = npcId
             self.selectedVendorZoneName = zoneName
+            self.selectedVendorLocation = location
             self.selectedDecorId = firstDecorId
             self:ClearHoverVendorDecor()
         end
@@ -1629,18 +1652,19 @@ function VendorsTab:NavigateToVendor(npcId)
     C_Timer.After(0, function()
         if not self.vendorScrollBox then return end
         self.vendorScrollBox:ScrollToElementDataByPredicate(function(elementData)
-            return elementData.npcId == npcId
+            return elementData.npcId == npcId and elementData.zoneName == zoneName
         end, ScrollBoxConstants.AlignNearest, nil, ScrollBoxConstants.NoScrollInterpolation)
     end)
 end
 
 -- Open the main window on the Vendors tab at one vendor (world-map right-click).
+-- location is the place that was clicked; the vendor's waypoint goes there while it stays selected.
 -- While the flag is set, Show() and the ownership refresh skip their rebuild with the
 -- saved filters, since NavigateToVendor rebuilds with cleared filters straight after.
 -- The flag also covers MainFrame:Show(), which shows the restored tab on first open.
 -- Event dispatch is synchronous, so clearing the flag right after SelectTab cannot leak it;
 -- xpcall reports an error with its original stack and still clears the flag.
-function VendorsTab:OpenToVendor(npcId)
+function VendorsTab:OpenToVendor(npcId, location)
     self.navigatingToVendor = GetVendorNavigationTarget(npcId) ~= nil
     local shown
     local ok = xpcall(function()
@@ -1651,7 +1675,7 @@ function VendorsTab:OpenToVendor(npcId)
     end, CallErrorHandler)
     self.navigatingToVendor = nil
     if ok and shown then
-        self:NavigateToVendor(npcId)
+        self:NavigateToVendor(npcId, location)
     end
 end
 
@@ -2051,7 +2075,7 @@ VendorsTab:RegisterTabVisibility("VENDORS")
 
 addon:RegisterInternalEvent("DATA_LOADED", function()
     if VendorsTab:IsShown() then
-        VendorsTab:RefreshDisplay()
+        VendorsTab:RedrawSelected()
         VendorsTab:UpdateEmptyStates()
     end
 end)
@@ -2063,9 +2087,7 @@ VendorsTab:RegisterOwnershipRefresh(function()
 end)
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
-    if VendorsTab:IsShown() then
-        VendorsTab:RefreshDisplay()
-    end
+    VendorsTab:RedrawSelected()
 end)
 
 addon:RegisterInternalEvent(addon.Events.WAYPOINT_CHANGED, function(action, owner)
@@ -2073,8 +2095,29 @@ addon:RegisterInternalEvent(addon.Events.WAYPOINT_CHANGED, function(action, owne
 end)
 
 addon:RegisterInternalEvent(addon.Events.PLAYER_PROFESSIONS_CHANGED, function()
-    if VendorsTab:IsShown() then
-        VendorsTab:RefreshDisplay()
+    VendorsTab:RedrawSelected()
+end)
+
+-- The selected seller stays selected and visible in the new zone, without the place clicked on
+-- the map, and a tracked waypoint moves along
+addon:RegisterInternalEvent(addon.Events.VENDOR_MOVED, function(npcId)
+    local zoneName, expansionKey = addon.vendorZoneCache[npcId].zoneName, addon.vendorZoneCache[npcId].expansionKey
+    local selected = VendorsTab.selectedVendorNpcId == npcId
+    VendorsTab:ClearHoverVendorDecor()
+    if selected then
+        local db = GetVendorsDB()
+        if db and db.expandedZones then db.expandedZones[expansionKey .. ":" .. zoneName] = true end
+        VendorsTab.selectedVendorZoneName = zoneName
+        VendorsTab.selectedVendorLocation = nil
+    end
+    VendorsTab:ReconcileVendorTrackingWithWaypoint()
+    local trackedDecorId = VendorsTab.activeTrackedNpcId == npcId and VendorsTab.activeTrackedDecorId
+    if trackedDecorId and not VendorsTab:IsVendorDecorTracked(npcId, trackedDecorId, zoneName) then
+        VendorsTab:ToggleVendorDecorTracking(npcId, trackedDecorId, zoneName)
+    end
+    VendorsTab:RedrawSelected()
+    if selected and VendorsTab:IsShown() and addon.Preview.currentRecordID == VendorsTab.selectedDecorId then
+        addon:FireEvent("RECORD_SELECTED", VendorsTab.selectedDecorId)
     end
 end)
 
@@ -2125,20 +2168,24 @@ addon:RegisterInternalEvent(addon.Events.ITEM_COST_NAME_LOADED, function()
     end)
 end)
 
--- Reconcile vendor tracking after loading screens/teleports/reloads
-addon:RegisterWoWEvent("PLAYER_ENTERING_WORLD", function()
+-- Collapse all zones at login (a reload keeps them); reconcile vendor tracking after any loading screen
+addon:RegisterWoWEvent("PLAYER_ENTERING_WORLD", function(isInitialLogin)
+    local db = isInitialLogin and GetVendorsDB()
+    if db and db.expandedZones then
+        wipe(db.expandedZones)
+    end
     if VendorsTab.activeTrackedNpcId then
         VendorsTab:ReconcileVendorTrackingWithWaypoint()
     end
-    if VendorsTab.currentZoneOnly and VendorsTab:IsShown() then
-        VendorsTab:RefreshDisplay()
+    if VendorsTab.currentZoneOnly then
+        VendorsTab:RedrawSelected()
     end
 end)
 
 -- Refresh vendor list when player changes zones while current-zone filter is active
 addon:RegisterWoWEvent("ZONE_CHANGED_NEW_AREA", function()
-    if VendorsTab.currentZoneOnly and VendorsTab:IsShown() then
-        VendorsTab:RefreshDisplay()
+    if VendorsTab.currentZoneOnly then
+        VendorsTab:RedrawSelected()
     end
 end)
 

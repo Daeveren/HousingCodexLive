@@ -12,10 +12,13 @@ addon.Waypoints = Waypoints
 local WAYPOINT_OWNER_GENERIC = addon.CONSTANTS.WAYPOINT_OWNER_GENERIC
 local _, _, _, interfaceVersion = GetBuildInfo()
 local SET_USER_WAYPOINT_RETURNS_RESULT = type(interfaceVersion) == "number" and interfaceVersion >= 120100
+local TOMTOM_DEFAULT_ARRIVAL = 15  -- yards, TomTom's own default, for when its setting is unreadable
 
 -- State
 local tomtomAvailable = false
 local activeTomTomUid = nil
+local ownsTomTomUid = false  -- false for a pin that was already there; that one is never removed
+local tomtomCallbacksRegistered = false  -- never reset, like waypointEventRegistered
 local activeWaypoint = nil  -- { mapID, x, y, title, owner }
 local ownsNativeWaypoint = false  -- true when this addon placed the native waypoint
 local isSettingWaypoint = false  -- guards against self-triggered USER_WAYPOINT_UPDATED
@@ -41,11 +44,12 @@ local function ShowInvalidMapFeedback()
 end
 
 local function ClearExistingWaypointState()
-    if activeTomTomUid then
-        if TomTom and type(TomTom.RemoveWaypoint) == "function" then
-            pcall(TomTom.RemoveWaypoint, TomTom, activeTomTomUid)
-        end
-        activeTomTomUid = nil
+    local uid, owned = activeTomTomUid, ownsTomTomUid
+    -- Forgotten first, so TomTom's callback for our own removal is ignored
+    activeTomTomUid = nil
+    ownsTomTomUid = false
+    if uid and owned and TomTom and type(TomTom.RemoveWaypoint) == "function" then
+        pcall(TomTom.RemoveWaypoint, TomTom, uid)
     end
 
     local shouldClearNative = ownsNativeWaypoint and C_Map.HasUserWaypoint()
@@ -58,6 +62,42 @@ local function ClearExistingWaypointState()
     end
 
     activeWaypoint = nil
+end
+
+local function HasTomTomPin(mapID, x, y, title)
+    if type(TomTom.WaypointExists) ~= "function" then return false end
+    local ok, exists = pcall(TomTom.WaypointExists, TomTom, mapID, x, y, title)
+    return ok and exists and true or false
+end
+
+-- AddWaypoint returns a pin that already exists before it sets the arrow
+local function PointTomTomArrow(uid, title)
+    if type(TomTom.SetCrazyArrow) ~= "function" then return end
+    local arrow = TomTom.profile and TomTom.profile.arrow
+    local arrival = arrow and arrow.arrival
+    if type(arrival) ~= "number" then arrival = TOMTOM_DEFAULT_ARRIVAL end
+    pcall(TomTom.SetCrazyArrow, TomTom, uid, arrival, title)
+end
+
+-- The active pin went away without us. The owner is generic, as for a native pin changed
+-- from outside, because listeners ignore changes under their own owner.
+local function DropTomTomPin()
+    if not activeTomTomUid then return end
+    activeTomTomUid = nil
+    ownsTomTomUid = false
+    activeWaypoint = nil
+    FireWaypointChanged("clear", WAYPOINT_OWNER_GENERIC)
+end
+
+local function OnTomTomWaypointRemoved(_, uid)
+    if uid == activeTomTomUid then DropTomTomPin() end
+end
+
+local function RegisterTomTomCallbacks()
+    if tomtomCallbacksRegistered or type(TomTom.RegisterCallback) ~= "function" then return end
+    tomtomCallbacksRegistered = true
+    pcall(TomTom.RegisterCallback, Waypoints, "WaypointRemoved", OnTomTomWaypointRemoved)
+    pcall(TomTom.RegisterCallback, Waypoints, "WaypointsReloaded", DropTomTomPin)
 end
 
 function Waypoints:IsTomTomAvailable()
@@ -75,6 +115,7 @@ function Waypoints:Set(mapID, normX, normY, title, options)
     local owner = GetWaypointOwner(options)
 
     if self:IsTomTomActive() then
+        local existed = HasTomTomPin(mapID, normX, normY, title)
         local ok, uid = pcall(TomTom.AddWaypoint, TomTom, mapID, normX, normY, {
             title = title,
             persistent = false,
@@ -84,8 +125,16 @@ function Waypoints:Set(mapID, normX, normY, title, options)
             from = "HousingCodex",
         })
         if ok and uid then
+            local owned = not existed
+            local samePin = uid == activeTomTomUid
+            if samePin then
+                owned = ownsTomTomUid
+                activeTomTomUid = nil  -- so the clear below does not remove it
+            end
             ClearExistingWaypointState()
             activeTomTomUid = uid
+            ownsTomTomUid = owned
+            if existed or samePin then PointTomTomArrow(uid, title) end
             activeWaypoint = { mapID = mapID, x = normX, y = normY, title = title, owner = owner }
             FireWaypointChanged("set", owner)
             return true
@@ -173,6 +222,7 @@ addon:RegisterInternalEvent("DATA_LOADED", function()
         and type(TomTom.RemoveWaypoint) == "function")
 
     addon:Debug("Waypoints: TomTom " .. (tomtomAvailable and "available" or "not found"))
+    if tomtomAvailable then RegisterTomTomCallbacks() end
 
     if not waypointEventRegistered then
         addon:RegisterWoWEvent("USER_WAYPOINT_UPDATED", ReconcileOwnership)

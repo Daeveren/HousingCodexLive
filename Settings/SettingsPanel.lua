@@ -12,17 +12,77 @@ local BINDING_ACTION = addon.BINDING_ACTION
 local GetKeybindDisplayText = addon.GetKeybindDisplayText
 local L = addon.L
 
--- Replace the toggle binding with fullKey, keeping any secondary binding
-local function SetToggleBinding(fullKey)
-    local key1, key2 = GetBindingKey(BINDING_ACTION)
+-- True when action has exactly these keys, in this order
+local function HasKeys(action, keys)
+    local current = { GetBindingKey(action) }
+    if #current ~= #keys then return false end
+    for i, key in ipairs(keys) do
+        if current[i] ~= key then return false end
+    end
+    return true
+end
+
+-- Gives action its former keys again, in their order; true when reading them back agrees
+local function RestoreKeys(action, keys)
+    if not HasKeys(action, keys) then
+        for _, key in ipairs({ GetBindingKey(action) }) do SetBinding(key, nil) end
+        for _, key in ipairs(keys) do SetBinding(key, action) end
+    end
+    return HasKeys(action, keys)
+end
+
+-- WoW can refuse a binding change, and closing the Settings window saves the bindings as they
+-- stand, so a refused change is undone at once
+local function UndoBindingChange(oldKeys, otherAction, otherKeys)
+    local restored = RestoreKeys(BINDING_ACTION, oldKeys)
+    if otherKeys then
+        restored = RestoreKeys(otherAction, otherKeys) and restored
+    end
+    addon:Print(restored and L["OPTIONS_KEYBIND_FAILED"] or L["OPTIONS_KEYBIND_RESTORE_FAILED"])
+end
+
+-- Unbinds the given toggle keys; false when WoW kept one of them
+local function UnbindToggleKeys(key1, key2)
     if key1 then SetBinding(key1, nil) end
     if key2 then SetBinding(key2, nil) end
-    SetBinding(fullKey, BINDING_ACTION)
-    -- Preserve secondary binding (Blizzard RebindKeysInOrder pattern)
-    if key2 and key2 ~= fullKey then
-        SetBinding(key2, BINDING_ACTION)
+    return not (key1 and GetBindingAction(key1) == BINDING_ACTION)
+        and not (key2 and GetBindingAction(key2) == BINDING_ACTION)
+end
+
+-- Replace the toggle binding with fullKey, keeping any secondary binding
+local function SetToggleBinding(fullKey)
+    local oldKeys = { GetBindingKey(BINDING_ACTION) }
+    local key1, key2 = oldKeys[1], oldKeys[2]
+    local otherAction, otherKeys = GetBindingAction(fullKey), nil
+    if otherAction and otherAction ~= "" and otherAction ~= BINDING_ACTION then
+        otherKeys = { GetBindingKey(otherAction) }
     end
-    SaveBindings(GetCurrentBindingSet())
+
+    local bound = UnbindToggleKeys(key1, key2) and SetBinding(fullKey, BINDING_ACTION)
+    -- Preserve secondary binding (Blizzard RebindKeysInOrder pattern)
+    if bound and key2 and key2 ~= fullKey then
+        bound = SetBinding(key2, BINDING_ACTION)
+    end
+
+    if bound then
+        SaveBindings(GetCurrentBindingSet())
+    else
+        UndoBindingChange(oldKeys, otherAction, otherKeys)
+    end
+end
+
+-- Unbinds both the primary and the secondary toggle key
+local function ClearToggleBinding()
+    local oldKeys = { GetBindingKey(BINDING_ACTION) }
+    local key1, key2 = oldKeys[1], oldKeys[2]
+    if not key1 then return end
+
+    if UnbindToggleKeys(key1, key2) then
+        SaveBindings(GetCurrentBindingSet())
+        addon:Debug("Keybind cleared via standard system")
+    else
+        UndoBindingChange(oldKeys)
+    end
 end
 
 -- Keybind conflict confirmation dialog
@@ -314,26 +374,20 @@ function addon.Settings:Initialize()
     local function ApplyKeybind(fullKey)
         SetToggleBinding(fullKey)
         UpdateKeybindButtonText()
-        addon:Debug("Keybind set via standard system: " .. fullKey)
+        addon:Debug("Keybind change requested: " .. fullKey)
     end
 
     -- Handle key press during capture
     local function OnKeyCaptured(btn, key)
-        if addon.MODIFIER_KEYS[key] then return end
+        if addon.MODIFIER_KEYS[key] or key == "LMETA" or key == "RMETA" then return end
 
         if key == "ESCAPE" or InCombatLockdown() then
             StopKeyCapture(btn)
             return
         end
 
-        -- Build full key with modifiers
-        local modifiers = {}
-        if IsAltKeyDown() then modifiers[#modifiers + 1] = "ALT" end
-        if IsControlKeyDown() then modifiers[#modifiers + 1] = "CTRL" end
-        if IsShiftKeyDown() then modifiers[#modifiers + 1] = "SHIFT" end
-        modifiers[#modifiers + 1] = key
-
-        local fullKey = table.concat(modifiers, "-")
+        -- Blizzard's own builder, so held modifiers (Meta included) are named as the game expects
+        local fullKey = CreateKeyChordStringUsingMetaKeyState(key)
 
         StopKeyCapture(btn)
 
@@ -367,14 +421,9 @@ function addon.Settings:Initialize()
     keybindBtn:SetScript("OnClick", function(btn, button)
         if button == "RightButton" then
             if InCombatLockdown() then return end
-            -- Unbind both primary and secondary from standard WoW system
-            local key1, key2 = GetBindingKey(BINDING_ACTION)
-            if key1 then SetBinding(key1, nil) end
-            if key2 then SetBinding(key2, nil) end
-            if key1 or key2 then
-                SaveBindings(GetCurrentBindingSet())
-                addon:Debug("Keybind cleared via standard system")
-            end
+            -- Also ends a running key capture, which would take the next key press
+            StopKeyCapture(btn)
+            ClearToggleBinding()
             UpdateKeybindButtonText()
             GameTooltip:Hide()
         else
@@ -513,8 +562,9 @@ function addon.Settings:Initialize()
     -- Reset Window button
     local resetWindowBtn = CreateSettingsActionButton(panel, L["OPTIONS_RESET_WINDOW"], L["OPTIONS_RESET_WINDOW_TOOLTIP"], function()
         if addon.MainFrame then
-            addon.MainFrame:ResetPosition()
+            -- Size first: the position centers and saves the window at its new size
             addon.MainFrame:ResetSize()
+            addon.MainFrame:ResetPosition()
         end
     end)
     resetWindowBtn:SetPoint("TOPLEFT", COL1_X, yOffset)

@@ -245,6 +245,8 @@ L["OPTIONS_PRESS_KEY"] = "Press a key..."
 L["OPTIONS_UNBIND_TOOLTIP"] = "Right-click to unbind"
 L["OPTIONS_KEYBIND_HINT"] = "Click to set keybind. Right-click to clear. ESC to cancel."
 L["OPTIONS_KEYBIND_CONFLICT"] = "\"%s\" is already bound to \"%s\".\n\nDo you want to reassign it to Housing Codex?"
+L["OPTIONS_KEYBIND_FAILED"] = "WoW did not accept that change. Your shortcut stays as it was."
+L["OPTIONS_KEYBIND_RESTORE_FAILED"] = "WoW did not accept that change, and your old shortcut could not be restored. Please check your key bindings."
 
 --------------------------------------------------------------------------------
 -- Slash Command Help

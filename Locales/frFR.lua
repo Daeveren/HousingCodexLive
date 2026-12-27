@@ -248,6 +248,8 @@ L["OPTIONS_PRESS_KEY"] = "Appuyez sur une touche..."
 L["OPTIONS_UNBIND_TOOLTIP"] = "Clic droit pour supprimer le raccourci"
 L["OPTIONS_KEYBIND_HINT"] = "Cliquez pour définir le raccourci. Clic droit pour effacer. Échap pour annuler."
 L["OPTIONS_KEYBIND_CONFLICT"] = "« %s » est déjà assigné à « %s ».\n\nVoulez-vous le réassigner à Housing Codex ?"
+L["OPTIONS_KEYBIND_FAILED"] = "WoW a refusé la modification. Votre raccourci reste inchangé."
+L["OPTIONS_KEYBIND_RESTORE_FAILED"] = "WoW a refusé la modification et votre ancien raccourci n'a pas pu être rétabli. Vérifiez vos raccourcis clavier."
 
 --------------------------------------------------------------------------------
 -- Slash Command Help

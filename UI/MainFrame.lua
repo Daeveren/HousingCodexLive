@@ -508,6 +508,7 @@ function MainFrame:ExpandForPreview()
 
     self.previewRegion:Show()
     self.previewCollapsed = false
+    if self.centerWithPreview then self:Center() end
     self:ClampToScreen()
 end
 
@@ -608,6 +609,7 @@ end
 function MainFrame:SavePosition()
     local frame = self.frame
     if not frame or not addon.db then return end
+    self.centerWithPreview = nil  -- a saved place, such as after a drag, cancels a pending centering
 
     -- Always save TOPLEFT position for consistent resize behavior
     local left = frame:GetLeft()
@@ -621,6 +623,7 @@ function MainFrame:SavePosition()
             xOfs = left,
             yOfs = top - screenHeight,
         }
+        return true
     end
 end
 
@@ -678,6 +681,12 @@ function MainFrame:RestoreLayout()
 
     self:ApplyResizeBounds(0)
 
+    -- Reset before the window was opened: center it now, and again once the preview is attached
+    if posData and posData.center then
+        self:Center()
+        self.centerWithPreview = true
+    end
+
     -- Validate position for users with off-screen saved positions
     self:ValidatePosition()
 end
@@ -700,6 +709,7 @@ function MainFrame:ValidatePosition()
     if left < -50 or right > screenWidth + 50 or
        top > screenHeight + 50 or bottom < -50 then
         self:ResetPosition()
+        self.centerWithPreview = true  -- after ResetPosition, whose save clears it
     end
 end
 
@@ -749,16 +759,27 @@ function MainFrame:ClampToScreen()
     end
 end
 
+-- Centers the window and saves that place, so a reload keeps it
+function MainFrame:Center()
+    local frame = self.frame
+    frame:ClearAllPoints()
+    frame:SetPoint("CENTER", UIParent, "CENTER")
+
+    -- Held by its top left corner, as after a reload, so that it grows to the right and down
+    if self:SavePosition() then
+        local pos = addon.db.framePosition
+        frame:ClearAllPoints()
+        frame:SetPoint(pos.point, UIParent, pos.relativePoint, pos.xOfs, pos.yOfs)
+    end
+end
+
 function MainFrame:ResetPosition()
     if addon.db then
-        addon.db.framePosition = nil
+        addon.db.framePosition = { center = true }  -- replaced by the real place once there is a window
     end
     addon:Print(addon.L["POSITION_RESET"])
 
-    local frame = self.frame
-    if not frame then return end
-    frame:ClearAllPoints()
-    frame:SetPoint("CENTER", UIParent, "CENTER")
+    if self.frame then self:Center() end
 end
 
 function MainFrame:ResetSize()
@@ -769,8 +790,13 @@ function MainFrame:ResetSize()
 
     local frame = self.frame
     if not frame then return end
-    frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
-    self:ApplyResizeBounds(self:GetAppliedPreviewWidth())
+    -- The default width is the list's: an allocated preview sits beside it, as after a reload
+    local previewWidth = self:GetAppliedPreviewWidth()
+    if previewWidth > 0 then
+        self.previewRegion:SetWidth(previewWidth)
+    end
+    frame:SetSize(DEFAULT_WIDTH + previewWidth, DEFAULT_HEIGHT)
+    self:ApplyResizeBounds(previewWidth)
     self:ClampToScreen()
 end
 
@@ -815,10 +841,14 @@ function MainFrame:Show()
         elseif addon.Grid and addon.Tabs and addon.Tabs:GetCurrentTab() == "DECOR" then
             addon.Grid:Refresh()
         end
-        if addon.Tabs and addon.Tabs:GetCurrentTab() == "PROGRESS" and addon.ProgressTab then
-            addon.ProgressTab:RefreshDisplay(true)
+        -- A first open has only just built its tab
+        if not isFirstShow and addon.Tabs and addon.Tabs:GetCurrentTab() == "PROGRESS" and addon.ProgressTab then
+            addon.ProgressTab.ownershipDirty = true
         end
     end
+
+    -- A tab that held back a rebuild while the window was closed runs it now
+    addon:FireEvent(addon.Events.MAIN_FRAME_SHOWN)
 
     -- Always show preview on first show (preview is always visible)
     if isFirstShow then
@@ -826,6 +856,11 @@ function MainFrame:Show()
             if not self.frame or not self.frame:IsShown() then return end
             if addon.Preview then
                 addon.Preview:Show()
+                -- A seller opened from the map was selected before there was a preview
+                local vendorsTab = addon.VendorsTab
+                if vendorsTab and vendorsTab:IsShown() and vendorsTab.selectedDecorId then
+                    addon:FireEvent("RECORD_SELECTED", vendorsTab.selectedDecorId)
+                end
                 -- Progress tab uses full width; collapse preview to reclaim content space
                 if addon.Tabs and addon.Tabs:GetCurrentTab() == "PROGRESS" then
                     MainFrame:CollapsePreview()

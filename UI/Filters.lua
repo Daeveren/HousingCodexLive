@@ -40,7 +40,7 @@ local function PersistFilter(key, value)
     end
 end
 
--- Helper to set a collection filter flag and persist it (does NOT apply)
+-- Helper to set a filter flag and persist it (does NOT apply)
 local function SetCollectionFlag(filterKey, value)
     Filters[filterKey] = value
 
@@ -680,7 +680,8 @@ function Filters:ResetAllFilters(options)
             end
         end
 
-        self:SetPlacedOnly(false)
+        -- Flags are set directly: each setter redraws the list, and SetTrackableState below does it once
+        SetCollectionFlag("showPlacedOnly", false)
 
         -- Reset category/subcategory filters
         if addon.Categories then
@@ -692,8 +693,8 @@ function Filters:ResetAllFilters(options)
         end
 
         self:SetCollectionDirect(true, true)
-        self:SetWishlistOnly(false)
-        self:SetPromoOnly(false)
+        SetCollectionFlag("showWishlistOnly", false)
+        SetCollectionFlag("showPromoOnly", false)
         if not options.preserveGlobalVisibility then
             self:SetHideShopItems(false)
         end

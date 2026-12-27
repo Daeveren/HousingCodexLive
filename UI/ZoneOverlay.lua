@@ -357,13 +357,13 @@ local function CreateOverlayFrame()
                 else
                     if self.categoryKey ~= "vendors" or not self.sourceId then return end
                     if button == "LeftButton" then
-                        addon.VendorsTab:SetWaypoint(self.sourceId, self.sourceName, nil, true)
+                        addon.VendorsTab:SetWaypoint(self.sourceId, self.sourceName, nil, true, self.location)
                     elseif button == "RightButton" then
                         if InCombatLockdown() then
                             addon:Print(addon.L["COMBAT_LOCKDOWN_MESSAGE"])
                             return
                         end
-                        addon.VendorsTab:OpenToVendor(self.sourceId)
+                        addon.VendorsTab:OpenToVendor(self.sourceId, self.location)
                     end
                 end
             end)
@@ -438,6 +438,7 @@ local function CreateOverlayFrame()
             row.sourceId = elementData.sourceId
             row.categoryKey = elementData.categoryKey
             row.cityName = elementData.cityName
+            row.location = elementData.location
         end
     end)
 
@@ -736,6 +737,7 @@ function ZoneOverlay:RefreshLayout()
                     iconType = record and record.iconType,
                     isCollected = item.isCollected,
                     cityName = item.cityName,
+                    location = item.location,
                 })
             end
         end
@@ -916,6 +918,11 @@ local function InitializeOverlay()
             ownershipTimer = nil
             ZoneOverlay:RefreshLayout()
         end)
+    end)
+
+    -- The refresh above skips a hidden panel, and the seller may be the first in the viewed zone
+    addon:RegisterInternalEvent("VENDOR_MOVED", function()
+        ZoneOverlay:UpdateVisibility()
     end)
 
     -- Self-heal after combat. Nothing guards the panel's Show() today (see UpdateVisibility);

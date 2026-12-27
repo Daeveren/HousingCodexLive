@@ -7,7 +7,11 @@ local _, addon = ...
 
 local SECONDS_PER_DAY = 86400
 local HISTORY_METRIC = "decorCollected"
-local pendingSnapshotRecords = {}
+-- Pickups not yet in a saved row, kept while the count cannot be trusted: [recordID] = reset day
+local pendingPickups = {}
+local writtenHistory -- the table last saved here, so already clean
+local lastLiveCount -- the live count as last read, kept up to date by pickups; nil when unknown
+local historyChanged -- saved rows changed since listeners were last told
 local IsRoomRecord = addon.IsRoomRecord
 
 local function IsCollectedDecor(recordID)
@@ -18,34 +22,28 @@ local function IsCollectedDecor(recordID)
         and not IsRoomRecord(record)
 end
 
+-- nil rather than a guess: without the reset time a pickup would land on the wrong day
 local function GetTodayKey()
     if not GetServerTime then return nil end
+    if not (C_DateAndTime and C_DateAndTime.GetSecondsUntilDailyReset) then return nil end
     local now = GetServerTime()
-    if type(now) ~= "number" then return nil end
-
-    local secondsUntilReset = 0
-    if C_DateAndTime and C_DateAndTime.GetSecondsUntilDailyReset then
-        local reset = C_DateAndTime.GetSecondsUntilDailyReset()
-        if type(reset) == "number" then
-            secondsUntilReset = reset
-        end
-    end
+    local secondsUntilReset = C_DateAndTime.GetSecondsUntilDailyReset()
+    if type(now) ~= "number" or type(secondsUntilReset) ~= "number" then return nil end
 
     return math.floor((now + secondsUntilReset) / SECONDS_PER_DAY)
 end
 
+-- Returns a cleaned copy of the saved rows and leaves them untouched; the writer stores it
 local function NormalizeHistoryDB(liveDay, liveCount, rebaseLiveDayLegacy)
     if not addon.db then return nil end
-    if type(addon.db.collectionHistory) ~= "table" then
-        addon.db.collectionHistory = {}
-    end
+    local saved = type(addon.db.collectionHistory) == "table" and addon.db.collectionHistory or {}
 
     local today = GetTodayKey()
     local minDay = today and (today - addon.CONSTANTS.COLLECTION_HISTORY_RETENTION_DAYS) or nil
     local byDay = {}
     local normalizedChanged = false
 
-    for _, entry in pairs(addon.db.collectionHistory) do
+    for _, entry in pairs(saved) do
         if type(entry) == "table" and type(entry.day) == "number" and type(entry.count) == "number" then
             local day = math.floor(entry.day)
             if not minDay or day >= minDay then
@@ -133,7 +131,6 @@ local function NormalizeHistoryDB(liveDay, liveCount, rebaseLiveDayLegacy)
         end
     end
 
-    addon.db.collectionHistory = normalized
     return normalized, normalizedChanged
 end
 
@@ -148,7 +145,7 @@ local function GetTrustedLiveCount()
     return count
 end
 
-local function Snapshot(learnedDelta)
+local function Snapshot()
     if not addon.db then return end
 
     local today = GetTodayKey()
@@ -157,12 +154,37 @@ local function Snapshot(learnedDelta)
     local count = GetTrustedLiveCount()
     if not count then return end
     count = math.max(0, math.floor(count))
-    learnedDelta = math.max(0, math.floor(learnedDelta or 0))
+
+    local learnedDelta, earlierGains = 0, {}
+    for recordID, day in pairs(pendingPickups) do
+        if IsCollectedDecor(recordID) then
+            if day == today then
+                learnedDelta = learnedDelta + 1
+            elseif day < today then
+                earlierGains[day] = (earlierGains[day] or 0) + 1
+            end
+        end
+    end
+    pendingPickups = {}
 
     local history, normalizedChanged = NormalizeHistoryDB(today, count)
     if not history then return end
+    addon.db.collectionHistory = history
+    writtenHistory = history
+    lastLiveCount = count
 
     local changed = normalizedChanged == true
+    -- A pickup that waited past the reset belongs to its own day, never to today. That day cannot
+    -- have ended above what is collected now without today's pickups: an unseen loss offsets it.
+    local countBeforeToday = count - learnedDelta
+    for _, entry in ipairs(history) do
+        local gained = math.min(earlierGains[entry.day] or 0, countBeforeToday - entry.count)
+        if gained > 0 and entry.metric == HISTORY_METRIC then
+            entry.count = entry.count + gained
+            entry.gain = entry.gain + gained
+            changed = true
+        end
+    end
     local last = history[#history]
     if last and last.day == today then
         if last.metric ~= HISTORY_METRIC then
@@ -210,9 +232,39 @@ local function Snapshot(learnedDelta)
         changed = true
     end
 
-    if changed then
-        addon:FireEvent(addon.Events.COLLECTION_HISTORY_UPDATED)
+    if changed then historyChanged = true end
+end
+
+local function AnnounceChanges()
+    if not historyChanged then return end
+    historyChanged = false
+    addon:FireEvent(addon.Events.COLLECTION_HISTORY_UPDATED)
+end
+
+-- Saved inside the event, so neither the daily reset nor a logout can move or lose the pickup
+local function RecordPickup(recordID)
+    local today = GetTodayKey()
+    if not today then
+        lastLiveCount = nil
+        return
     end
+
+    local history = addon.db and addon.db.collectionHistory
+    local row = history and history == writtenHistory and history[#history]
+    if row and row.day == today and next(pendingPickups) == nil
+        and addon.indexesBuilt and not addon:HasIncompleteCatalog() then
+        -- Counting walks the whole collection, so add to the last reading where there is one
+        local count = lastLiveCount and (lastLiveCount + 1) or GetTrustedLiveCount()
+        if not count then return end
+        lastLiveCount = count
+        row.count = count
+        row.gain = math.max(0, count - row.startCount)
+        historyChanged = true
+        return
+    end
+
+    pendingPickups[recordID] = today
+    Snapshot()
 end
 
 local historyTimer
@@ -221,17 +273,15 @@ local function SnapshotDebounced(recordID, collectionStateChanged)
     -- day history was paused for: counting it as learned would credit today with that gain.
     if recordID ~= nil and collectionStateChanged and IsCollectedDecor(recordID)
         and not (addon.IsOwnershipResync and addon:IsOwnershipResync(recordID)) then
-        pendingSnapshotRecords[recordID] = true
+        RecordPickup(recordID)
+    elseif recordID == nil or collectionStateChanged then
+        lastLiveCount = nil
     end
     if historyTimer then historyTimer:Cancel() end
     historyTimer = C_Timer.NewTimer(addon.CONSTANTS.TIMER.HISTORY_DEBOUNCE, function()
         historyTimer = nil
-        local learnedDelta = 0
-        for _ in pairs(pendingSnapshotRecords) do
-            learnedDelta = learnedDelta + 1
-        end
-        pendingSnapshotRecords = {}
-        Snapshot(learnedDelta)
+        Snapshot()
+        AnnounceChanges()
     end)
 end
 
@@ -278,6 +328,8 @@ function addon:GetCollectionHistoryGains(days)
 end
 
 addon:RegisterInternalEvent(addon.Events.DATA_LOADED, function()
-    Snapshot(0)
+    lastLiveCount = nil
+    Snapshot()
+    AnnounceChanges()
 end)
 addon:RegisterInternalEvent(addon.Events.RECORD_OWNERSHIP_UPDATED, SnapshotDebounced)

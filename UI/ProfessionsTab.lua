@@ -705,7 +705,7 @@ ProfessionsTab:RegisterTabVisibility("PROFESSIONS")
 addon:RegisterInternalEvent("DATA_LOADED", function()
     if ProfessionsTab:IsShown() then
         addon:BuildCraftingIndex()
-        ProfessionsTab:RefreshDisplay()
+        ProfessionsTab:RedrawSelected()
     end
 end)
 
@@ -717,9 +717,7 @@ ProfessionsTab:RegisterOwnershipRefresh(function()
 end)
 
 addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
-    if ProfessionsTab:IsShown() then
-        ProfessionsTab:RefreshDisplay()
-    end
+    ProfessionsTab:RedrawSelected()
 end)
 
 addon.MainFrame:RegisterContentAreaInitializer("ProfessionsTab", "PROFESSIONS", function(contentArea)

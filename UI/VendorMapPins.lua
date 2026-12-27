@@ -397,6 +397,7 @@ local function RegisterProviderListeners(provider)
     if not provider.listeningVendorVisibility and provider.onVendorVisibilityChanged then
         addon:RegisterInternalEvent(addon.Events.PLAYER_PROFESSIONS_CHANGED, provider.onVendorVisibilityChanged)
         addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, provider.onVendorVisibilityChanged)
+        addon:RegisterInternalEvent(addon.Events.VENDOR_MOVED, provider.onVendorVisibilityChanged)
         provider.listeningVendorVisibility = true
     end
 end
@@ -415,6 +416,7 @@ local function UnregisterProviderListeners(provider)
     if provider.listeningVendorVisibility and provider.onVendorVisibilityChanged then
         addon:UnregisterInternalEvent(addon.Events.PLAYER_PROFESSIONS_CHANGED, provider.onVendorVisibilityChanged)
         addon:UnregisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, provider.onVendorVisibilityChanged)
+        addon:UnregisterInternalEvent(addon.Events.VENDOR_MOVED, provider.onVendorVisibilityChanged)
         provider.listeningVendorVisibility = false
     end
 end
@@ -786,6 +788,12 @@ local function RegisterProvider()
     addon.vendorMapProvider = provider
     providerRegistered = true
 
+    -- The map only refreshes and shows its providers as it opens, so catch up with an open one
+    if addon.IsFrameShown(WorldMapFrame) then
+        provider:RefreshAllData()
+        provider:OnShow()
+    end
+
     -- Custom frame levels removed: InsertFrameLevelBelow/Above modifies
     -- WorldMapFrame's internal PinFrameLevelsManager from addon context, which
     -- taints WorldMapFrame and causes secret value crashes in Blizzard's AreaPOI
@@ -816,6 +824,7 @@ end
 
 addon:RegisterInternalEvent("DATA_LOADED", function()
     if providerRegistered then
+        addon:RefreshVisibleVendorMapPins() -- /hc retry rebuilt the data under an open map
         return
     end
 

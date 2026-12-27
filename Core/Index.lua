@@ -116,13 +116,15 @@ function addon:BuildWordIndex()
         end
     end
 
-    -- Records without Blizzard's own source line carry the localized drop source
+    -- A record's source line may not name its drop source (another source can fill it), so the
+    -- label is indexed here: in English for every client, and as shown where it differs
     for _, sources in pairs(self.DropSourceData or {}) do
         for _, source in ipairs(sources) do
-            if self:GetLocalizedSourceName(source.sourceName) ~= source.sourceName then
-                for _, decorId in ipairs(source.decorIds or {}) do
-                    AddText(decorId, source.sourceName)
-                end
+            local localizedName = self:GetLocalizedSourceName(source.sourceName)
+            if localizedName == source.sourceName then localizedName = nil end
+            for _, decorId in ipairs(source.decorIds or {}) do
+                AddText(decorId, source.sourceName)
+                AddText(decorId, localizedName)
             end
         end
     end

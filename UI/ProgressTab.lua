@@ -295,8 +295,6 @@ function ProgressTab:Show()
 
     local skipRefresh = self.ownershipRefreshedThisShow
     self.ownershipRefreshedThisShow = nil
-    local previewWasExpanded = addon.MainFrame.previewRegion
-        and addon.MainFrame.previewRegion:IsShown()
 
     self:EnsureIndexes()
 
@@ -306,9 +304,10 @@ function ProgressTab:Show()
     -- Collapse preview BEFORE RefreshDisplay so columns are sized for full-width content area
     addon.MainFrame:CollapsePreview()
 
-    -- A hidden ownership refresh can run before the preview collapses. Rebuild
-    -- once at the full content width when that ordering changed the layout.
-    if not skipRefresh or previewWasExpanded then
+    if skipRefresh then
+        -- The held-back refresh runs next and keeps the scroll position; a tab switch starts at the top
+        self.scrollFrame:SetVerticalScroll(0)
+    else
         self:RefreshDisplay()
     end
 end
@@ -355,7 +354,7 @@ function ProgressTab:CreateScrollFrame(parent)
             ProgressTab.resizeTimer = C_Timer.NewTimer(CONSTS.TIMER.INPUT_DEBOUNCE, function()
                 ProgressTab.resizeTimer = nil
                 if ProgressTab:IsShown() then
-                    ProgressTab:BuildDashboard(true)
+                    ProgressTab:RefreshWhenSeen(function() ProgressTab:BuildDashboard(true) end)
                 end
             end)
         end
@@ -1929,48 +1928,30 @@ end
 
 ProgressTab:RegisterTabVisibility("PROGRESS")
 
-addon:RegisterInternalEvent("DATA_LOADED", function()
-    if not ProgressTab:IsShown() then return end
+local function RedrawDashboard()
     ProgressTab:EnsureIndexes()
     ProgressTab:RefreshDisplay(true)
-end)
+end
 
-ProgressTab:RegisterOwnershipRefresh(function()
-    ProgressTab:EnsureIndexes()
-    ProgressTab:RefreshDisplay(true)
-end)
+local function RefreshDashboard()
+    ProgressTab:RefreshWhenSeen(RedrawDashboard)
+end
 
-addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
-    if ProgressTab:IsShown() then
-        ProgressTab:EnsureIndexes()
-        ProgressTab:RefreshDisplay(true)
-    end
-end)
+local function RedrawSidebar()
+    ProgressTab:BuildSidebarSummary()
+end
 
-addon:RegisterInternalEvent(addon.Events.LIMITED_EVENTS_CHANGED, function()
-    if ProgressTab:IsShown() then
-        ProgressTab:EnsureIndexes()
-        ProgressTab:RefreshDisplay(true)
-    end
-end)
+local function RefreshSidebar()
+    ProgressTab:RefreshWhenSeen(RedrawSidebar)
+end
 
-addon:RegisterInternalEvent(addon.Events.WISHLIST_CHANGED, function()
-    if ProgressTab:IsShown() then
-        ProgressTab:BuildSidebarSummary()
-    end
-end)
-
-addon:RegisterInternalEvent(addon.Events.PLACEMENT_BUDGET_UPDATED, function()
-    if ProgressTab:IsShown() then
-        ProgressTab:BuildSidebarSummary()
-    end
-end)
-
-addon:RegisterInternalEvent(addon.Events.COLLECTION_HISTORY_UPDATED, function()
-    if ProgressTab:IsShown() then
-        ProgressTab:BuildSidebarSummary()
-    end
-end)
+addon:RegisterInternalEvent("DATA_LOADED", RefreshDashboard)
+ProgressTab:RegisterOwnershipRefresh(RedrawDashboard)
+addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, RefreshDashboard)
+addon:RegisterInternalEvent(addon.Events.LIMITED_EVENTS_CHANGED, RefreshDashboard)
+addon:RegisterInternalEvent(addon.Events.WISHLIST_CHANGED, RefreshSidebar)
+addon:RegisterInternalEvent(addon.Events.PLACEMENT_BUDGET_UPDATED, RefreshSidebar)
+addon:RegisterInternalEvent(addon.Events.COLLECTION_HISTORY_UPDATED, RefreshSidebar)
 
 addon.MainFrame:RegisterContentAreaInitializer("ProgressTab", "PROGRESS", function(contentArea)
     ProgressTab:Create(contentArea)

@@ -2,6 +2,28 @@
 
 All notable changes to Housing Codex.
 
+**4.2.0** (2026-12-27)
+
+**Added**
+- NEW feature! Support for vendors that move between zones (e.g. Celestine in Dragonflight)
+
+**Changed**
+- Zones in the Vendors tab now start collapsed after each login, a reloadui keeps them as you left them
+- Endeavors task rewards now show the actual amount you will receive
+- Improved TomTom waypoint handling
+- Improved performance of search and lists
+
+**Fixed**
+- Saved plot decor budgets no longer reset for players with two houses (to restore a missing budget, enter Edit House mode once outdoors and indoors at that house)
+- Vendors with several locations now get their waypoint in the zone you opened them from on the world map
+- Improved accuracy of the decor history chart on the Progress tab
+- Link to Chat no longer clears a message you are typing
+- Green checkmarks no longer show on the vendor Buyback page
+- Reset window now keeps the window centered after a reloadui
+- Vendor map pins now show when the map was already open
+- Changing the Housing Codex keybind no longer loses your old one if WoW refuses the new key
+- Wishlist display improvements
+
 **4.1.1** (2026-12-25)
 
 **Changed**

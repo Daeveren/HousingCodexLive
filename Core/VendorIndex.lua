@@ -77,6 +77,18 @@ local MAIN_VENDOR_NPC_IDS = {
     [97140] = 115736, -- First Arcanist Thalyssra (Suramar)
 }
 
+-- Celestine of the Harvest follows the weekly Dreamsurge and stands in one of these zones at a
+-- time. VendorData has all her places under one zone, which is kept until the event is found.
+local DREAMSURGE_VENDOR_NPC_ID = 210608
+local DREAMSURGE_ZONES = {  -- uiMapID -> zone name as VendorData spells it
+    [2022] = "The Waking Shores",
+    [2023] = "Ohn'ahran Plains",
+    [2024] = "The Azure Span",
+    [2025] = "Thaldraszus",
+}
+local DREAMSURGE_ATLAS = "dreamsurge_hub-icon"  -- the event's icon on Blizzard's zone maps
+local dreamsurgeMapID = nil
+
 local PROFESSION_ENUM = Enum and Enum.Profession or {}
 
 local SILVERMOON_PROFESSION_VENDOR_ENUMS = {
@@ -550,6 +562,27 @@ local function ResolvePromoRecords()
     end
 end
 
+local function IsDreamsurgeOnMap(mapID)
+    for _, poiID in ipairs(C_AreaPoiInfo.GetAreaPOIForMap(mapID) or {}) do
+        local info = C_AreaPoiInfo.GetAreaPOIInfo(mapID, poiID)
+        if info and info.atlasName == DREAMSURGE_ATLAS then return true end
+    end
+    return false
+end
+
+-- Returns true when the event is in another zone than the last one known. The icon can be
+-- missing for a while, after login or between two weeks, so a failed look changes nothing.
+local function UpdateDreamsurgeZone()
+    if not C_AreaPoiInfo or dreamsurgeMapID and IsDreamsurgeOnMap(dreamsurgeMapID) then return false end
+    for mapID in pairs(DREAMSURGE_ZONES) do
+        if mapID ~= dreamsurgeMapID and IsDreamsurgeOnMap(mapID) then
+            dreamsurgeMapID = mapID
+            return true
+        end
+    end
+    return false
+end
+
 function addon:BuildVendorIndex()
     if not self.VendorSourceData then
         self:Debug("Cannot build vendor index: VendorSourceData not loaded")
@@ -594,13 +627,11 @@ function addon:BuildVendorIndex()
                 }
             end
 
-            if not self.vendorHierarchy[expansionKey].zones[zoneName] then
-                self.vendorHierarchy[expansionKey].zones[zoneName] = {}
-            end
-
             for _, vendorData in ipairs(vendors) do
                 local npcId = vendorData.npcId
                 if npcId then
+                    local listedZone = npcId == DREAMSURGE_VENDOR_NPC_ID and DREAMSURGE_ZONES[dreamsurgeMapID]
+                        or zoneName
                     local vendorEntry = self.vendorIndex[npcId]
                     if not vendorEntry then
                         -- promotionalDecorIds: set of decorIds this vendor sells only during
@@ -642,13 +673,15 @@ function addon:BuildVendorIndex()
 
                     if not self.vendorZoneCache[npcId] then
                         self.vendorZoneCache[npcId] = {
-                            zoneName = zoneName,
+                            zoneName = listedZone,
                             expansionKey = expansionKey,
                         }
                     end
 
                     if self:GetMainVendorNPCID(npcId) == npcId then
-                        table.insert(self.vendorHierarchy[expansionKey].zones[zoneName], vendorData)
+                        local listedZones = self.vendorHierarchy[expansionKey].zones
+                        listedZones[listedZone] = listedZones[listedZone] or {}
+                        table.insert(listedZones[listedZone], vendorData)
                     end
                 end
             end
@@ -677,16 +710,13 @@ function addon:BuildVendorIndex()
         for _, allowMultiLoc in ipairs({ false, true }) do
             for npcId, zoneInfo in pairs(self.vendorZoneCache) do
                 if zoneInfo.zoneName and not self.vendorZoneToMapId[zoneInfo.zoneName] then
-                    local locData = self.NPCLocationData[npcId]
-                    if locData then
-                        local isMultiLoc = type(locData[1]) == "table"
+                    local locations = self:GetNPCLocations(npcId)
+                    if locations then
+                        local isMultiLoc = #locations > 1
                         -- Skip roaming vendors (3+ locations) — their zone names are descriptive
                         -- and the first location's mapId would misrepresent the zone for localization
-                        if isMultiLoc == allowMultiLoc and not (isMultiLoc and #locData > 2) then
-                            local entry = isMultiLoc and locData[1] or locData
-                            if entry.uiMapId then
-                                self.vendorZoneToMapId[zoneInfo.zoneName] = entry.uiMapId
-                            end
+                        if isMultiLoc == allowMultiLoc and #locations <= 2 and locations[1].uiMapId then
+                            self.vendorZoneToMapId[zoneInfo.zoneName] = locations[1].uiMapId
                         end
                     end
                 end
@@ -904,7 +934,14 @@ end
 function addon:GetNPCLocations(npcId)
     local locData = self.NPCLocationData and self.NPCLocationData[npcId]
     if not locData then return nil end
-    if type(locData[1]) == "table" then return locData end  -- Array format (multi-location)
+    if type(locData[1]) == "table" then  -- Array format (multi-location)
+        if npcId == DREAMSURGE_VENDOR_NPC_ID and dreamsurgeMapID then
+            for _, loc in ipairs(locData) do
+                if loc.uiMapId == dreamsurgeMapID then return { loc } end
+            end
+        end
+        return locData
+    end
     return { locData }  -- Wrap single location as array
 end
 
@@ -951,21 +988,47 @@ addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKin
     if updateKind == "bulk" then ResolvePromoRecords() end
 end)
 
+-- Call after the index is rebuilt for the new zone
+local function AnnounceDreamsurgeMove()
+    addon:InvalidateVendorVisibilityCaches()
+    addon:FireEvent(addon.Events.VENDOR_MOVED, DREAMSURGE_VENDOR_NPC_ID)
+end
+
 -- Eagerly build vendor index at data load so tooltip overlay and map pins
 -- have data immediately (instead of waiting for UI to trigger lazy build)
 addon:RegisterInternalEvent("DATA_LOADED", function()
+    local moved = UpdateDreamsurgeZone()
+    if moved then addon.vendorIndexBuilt = false end
     if not addon.vendorIndexBuilt then
         addon:BuildVendorIndex()
     else
         addon:EnrichVendorSourceText()
     end
     addon:RefreshVendorProfessionVisibilityState(false)
+    if moved then AnnounceDreamsurgeMove() end
 end)
 
 addon:RegisterWoWEvent("SKILL_LINES_CHANGED", function()
     addon:RefreshVendorProfessionVisibilityState(true)
 end)
 
+local dreamsurgeCheckPending = false
+local function ScheduleDreamsurgeCheck()
+    if dreamsurgeCheckPending then return end
+    dreamsurgeCheckPending = true
+    C_Timer.After(addon.CONSTANTS.TIMER.DREAMSURGE_CHECK_DELAY, function()
+        dreamsurgeCheckPending = false
+        -- Without an index the catalog is still loading, and DATA_LOADED looks for the event
+        if addon.vendorIndexBuilt and UpdateDreamsurgeZone() then
+            addon:BuildVendorIndex()
+            AnnounceDreamsurgeMove()
+        end
+    end)
+end
+
+addon:RegisterWoWEvent("AREA_POIS_UPDATED", ScheduleDreamsurgeCheck)
+
 addon:RegisterWoWEvent("PLAYER_ENTERING_WORLD", function()
     addon:RefreshVendorProfessionVisibilityState(true)
+    ScheduleDreamsurgeCheck()
 end)
