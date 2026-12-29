@@ -439,6 +439,9 @@ L["VENDORS_ACTION_UNTRACK"] = "Wegpunkt entfernen"
 L["VENDORS_ACTION_TRACK_TOOLTIP"] = "Wegpunkt am Standort dieses Händlers setzen"
 L["VENDORS_ACTION_UNTRACK_TOOLTIP"] = "Händler-Wegpunkt entfernen"
 L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"] = "Dieser Händler hat keinen gültigen Wegpunkt"
+L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"] = "Wähle, zu welchem Händler du möchtest"
+L["VENDORS_BOTH_FACTIONS"] = "Sowohl in Allianz- als auch in Hordegebieten erhältlich."
+L["VENDORS_TRACK_MAY_MISLEAD"] = "„Verfolgen“ führt eventuell zum falschen Ort."
 
 -- Vendor cost display
 L["CURRENCY_BOUND_SILVER"] = "Gebundenes Silber"

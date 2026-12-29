@@ -10,6 +10,7 @@ local HISTORY_METRIC = "decorCollected"
 -- Pickups not yet in a saved row, kept while the count cannot be trusted: [recordID] = reset day
 local pendingPickups = {}
 local writtenHistory -- the table last saved here, so already clean
+local chartCache -- one read-only view, never stored in SavedVariables
 local lastLiveCount -- the live count as last read, kept up to date by pickups; nil when unknown
 local historyChanged -- saved rows changed since listeners were last told
 local IsRoomRecord = addon.IsRoomRecord
@@ -170,6 +171,7 @@ local function Snapshot()
     local history, normalizedChanged = NormalizeHistoryDB(today, count)
     if not history then return end
     addon.db.collectionHistory = history
+    chartCache = nil
     writtenHistory = history
     lastLiveCount = count
 
@@ -259,6 +261,7 @@ local function RecordPickup(recordID)
         lastLiveCount = count
         row.count = count
         row.gain = math.max(0, count - row.startCount)
+        chartCache = nil
         historyChanged = true
         return
     end
@@ -285,12 +288,19 @@ local function SnapshotDebounced(recordID, collectionStateChanged)
     end)
 end
 
+-- The sidebar only reads the result. Snapshot replaces the rows, and RecordPickup
+-- invalidates this view even when it updates today's saved row in place.
 function addon:GetCollectionHistoryGains(days)
     days = days or self.CONSTANTS.COLLECTION_HISTORY_DISPLAY_DAYS
     local today = GetTodayKey()
-    if not today then return nil end
+    if not today or not self.db then return nil end
 
-    local history = NormalizeHistoryDB(today, GetTrustedLiveCount(), true)
+    local count = GetTrustedLiveCount()
+    if chartCache and chartCache.today == today and chartCache.days == days
+        and chartCache.rows == self.db.collectionHistory and chartCache.count == count then
+        return chartCache.view
+    end
+    local history = NormalizeHistoryDB(today, count, true)
     if not history then return nil end
 
     local entryByDay = {}
@@ -320,14 +330,15 @@ function addon:GetCollectionHistoryGains(days)
         if gain > maxGain then maxGain = gain end
     end
 
-    return {
-        gains = result,
-        totalGain = totalGain,
-        maxGain = maxGain,
+    chartCache = {
+        today = today, days = days, rows = self.db.collectionHistory, count = count,
+        view = { gains = result, totalGain = totalGain, maxGain = maxGain },
     }
+    return chartCache.view
 end
 
 addon:RegisterInternalEvent(addon.Events.DATA_LOADED, function()
+    chartCache = nil
     lastLiveCount = nil
     Snapshot()
     AnnounceChanges()

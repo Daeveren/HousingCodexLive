@@ -110,14 +110,9 @@ function addon:GetHiddenDecorIDs()
     return ids
 end
 
-function addon:InvalidateDecorVisibilityCaches()
-    if self.countCache then wipe(self.countCache) end
+-- These caches count distinct collected items. A second copy changes none of them.
+local function InvalidateCollectionProgress(self)
     if self.InvalidateProgressCache then self:InvalidateProgressCache() end
-    if self.InvalidateVendorPinCache then self:InvalidateVendorPinCache() end
-    if self.InvalidateZoneDecorCache then
-        self:InvalidateZoneDecorCache()
-        self:FireEvent(self.Events.ZONE_DECOR_CACHE_INVALIDATED)
-    end
     if self.dropCategoryProgressCache then wipe(self.dropCategoryProgressCache) end
     self.dropUniqueProgressCache = nil
     if self.craftingProgressCache then wipe(self.craftingProgressCache) end
@@ -127,6 +122,22 @@ function addon:InvalidateDecorVisibilityCaches()
     if self.vendorExpansionProgressCache then wipe(self.vendorExpansionProgressCache) end
     if self.vendorZoneProgressCache then wipe(self.vendorZoneProgressCache) end
     self.vendorUniqueProgressCache = nil
+end
+
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged, updateKind)
+    if updateKind == "targeted" and recordID and collectionStateChanged == false
+        and not addon:IsOwnershipResync(recordID) then return end
+    InvalidateCollectionProgress(addon)
+end)
+
+function addon:InvalidateDecorVisibilityCaches()
+    if self.countCache then wipe(self.countCache) end
+    InvalidateCollectionProgress(self)
+    if self.InvalidateVendorPinCache then self:InvalidateVendorPinCache() end
+    if self.InvalidateZoneDecorCache then
+        self:InvalidateZoneDecorCache()
+        self:FireEvent(self.Events.ZONE_DECOR_CACHE_INVALIDATED)
+    end
 end
 
 function addon:NotifyDecorVisibilityChanged(recordID, reason)

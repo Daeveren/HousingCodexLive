@@ -906,21 +906,25 @@ local function InitializeOverlay()
         end)
     end)
 
-    -- Refresh on ownership changes (debounced to coalesce rapid updates)
-    addon:RegisterInternalEvent("ZONE_DECOR_CACHE_INVALIDATED", function()
-        -- Test the map too, not just our own shown flag. A child hidden through its parent
-        -- keeps IsShown() true, and the map's Hide hook that resyncs the flag is one frame
-        -- late and never runs at all when the map goes away without Hide() being called
-        -- (UIParent:Hide() during cinematics or pet battles).
-        if not IsFrameShown(frame) or not IsFrameShown(WorldMapFrame) then return end
+    -- The enabled panel can be hidden when the zone has no uncollected decor.
+    local function CanRefreshMap()
+        return currentMapID and addon.db and addon.db.settings.showZoneOverlay and IsFrameShown(WorldMapFrame)
+    end
+
+    addon:RegisterInternalEvent("ZONE_DECOR_CACHE_INVALIDATED", function(affectedZoneMapIDs)
+        if not CanRefreshMap() or updateTimer then return end
+        if not addon:ShouldRefreshZoneDecor(currentMapID, affectedZoneMapIDs) then return end
+
         if ownershipTimer then ownershipTimer:Cancel() end
         ownershipTimer = C_Timer.NewTimer(0.05, function()
             ownershipTimer = nil
-            ZoneOverlay:RefreshLayout()
+            if CanRefreshMap() and not updateTimer then
+                ZoneOverlay:RefreshLayout()
+            end
         end)
     end)
 
-    -- The refresh above skips a hidden panel, and the seller may be the first in the viewed zone
+    -- The seller may be the first in the viewed zone.
     addon:RegisterInternalEvent("VENDOR_MOVED", function()
         ZoneOverlay:UpdateVisibility()
     end)

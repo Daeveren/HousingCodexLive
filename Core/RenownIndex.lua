@@ -143,8 +143,6 @@ local function BuildVendorNPCLookup()
 end
 
 local function ResolveDecorEntriesForFaction(factionData)
-    BuildVendorNPCLookup()
-
     local entries = {}   -- { { decorId = N, requiredStanding = "Standing" }, ... }
     local seen = {}
     local sourceOrder = 0
@@ -185,6 +183,7 @@ local function ResolveDecorEntriesForFaction(factionData)
                 addDecorList(vendor.decorIds)
             else
                 -- Fallback: full NPC inventory from VendorSourceData
+                BuildVendorNPCLookup()
                 local npcDecors = vendorNPCDecorLookup[vendor.npcId]
                 if npcDecors then addDecorList(npcDecors) end
             end
@@ -729,11 +728,6 @@ end
 --------------------------------------------------------------------------------
 -- Event Handlers
 --------------------------------------------------------------------------------
-
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
-    wipe(addon.renownProgressCache)
-    wipe(addon.renownExpansionProgressCache)
-end)
 
 -- Several tabs read the standing cache, so it is cleared here whichever tab is open.
 -- Listeners get one FACTION_STANDING_CHANGED per burst.

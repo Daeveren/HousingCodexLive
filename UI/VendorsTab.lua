@@ -251,45 +251,8 @@ function VendorsTab:GetCurrencyLabel(currencyKey)
     return addon:GetLocalizedCurrencyName(currencyKey)
 end
 
-local function BuildCurrencyFilterData(owner, includeOptions)
-    if addon.dataLoaded and not addon.vendorIndexBuilt and addon.BuildVendorIndex then
-        addon:BuildVendorIndex()
-    end
-    if not addon.vendorIndexBuilt then
-        return {}, includeOptions and {} or nil, false
-    end
-
-    local seen = {}
-    local options = includeOptions and {} or nil
-
-    for _, expansionKey in ipairs(addon:GetSortedVendorExpansions()) do
-        for _, zoneName in ipairs(addon:GetSortedVendorZones(expansionKey)) do
-            for _, vendorData in ipairs(addon:GetVendorsForZone(expansionKey, zoneName)) do
-                for _, decorId in ipairs(vendorData.decorIds or {}) do
-                    addon:AddVendorDecorCurrencyKeys(vendorData, decorId, seen)
-                end
-            end
-        end
-    end
-    -- Ask for item-token names now so labels are cached before the menu first opens
-    addon:RequestItemCostKeyNames(seen)
-
-    if options then
-        for currencyKey in pairs(seen) do
-            options[#options + 1] = {
-                key = currencyKey,
-                label = owner:GetCurrencyLabel(currencyKey),
-            }
-        end
-        addon:SortByName(options,
-            function(option) return option.label end,
-            function(option) return option.key end)
-    end
-    return seen, options, next(seen) ~= nil
-end
-
 function VendorsTab:PruneUnknownCurrencyFilters(validKeys)
-    if not validKeys then return false end
+    if not validKeys or not next(validKeys) then return false end
 
     local filters = self:GetCurrencyFilter()
     if not filters then return false end
@@ -305,17 +268,21 @@ function VendorsTab:PruneUnknownCurrencyFilters(validKeys)
 end
 
 function VendorsTab:ReconcileCurrencyFilter()
-    local validKeys, _, hasKeys = BuildCurrencyFilterData(self, false)
-    if not hasKeys then return false end
-    return self:PruneUnknownCurrencyFilters(validKeys)
+    return self:PruneUnknownCurrencyFilters(addon:GetVendorCurrencyKeys())
 end
 
 function VendorsTab:GetCurrencyFilterOptions()
-    local validKeys, options, hasKeys = BuildCurrencyFilterData(self, true)
-    if hasKeys then
-        self:PruneUnknownCurrencyFilters(validKeys)
+    local validKeys = addon:GetVendorCurrencyKeys()
+    self:PruneUnknownCurrencyFilters(validKeys)
+
+    local options = {}
+    for currencyKey in pairs(validKeys or {}) do
+        options[#options + 1] = { key = currencyKey, label = self:GetCurrencyLabel(currencyKey) }
     end
-    return options or {}
+    addon:SortByName(options,
+        function(option) return option.label end,
+        function(option) return option.key end)
+    return options
 end
 
 -- The clicked place's own zone when it is not the one the seller is listed under, else nil
@@ -387,6 +354,7 @@ function VendorsTab:GetSelectedVendorDecorDetails(recordID)
             or vendorData.npcName
             or addon.L["VENDOR_UNKNOWN"],
         zoneName = GetVendorZoneLabel(npcId, zoneName),
+        listedZone = zoneName,
         cost = cost,
         currencyName = currencyName,
         costComponents = costComponents,
@@ -412,7 +380,7 @@ end
 
 function VendorsTab:SetupCurrencyFilterMenu(rootDescription)
     local L = addon.L
-    self:ReconcileCurrencyFilter()
+    local options = self:GetCurrencyFilterOptions()
     local filters = self:GetCurrencyFilter()
     local currencySubmenu = rootDescription:CreateButton(L["VENDORS_FILTER_CURRENCY"])
 
@@ -430,7 +398,6 @@ function VendorsTab:SetupCurrencyFilterMenu(rootDescription)
 
     currencySubmenu:CreateSpacer()
 
-    local options = self:GetCurrencyFilterOptions()
     if #options == 0 then
         currencySubmenu:CreateTitle(L["VENDORS_FILTER_NO_CURRENCIES"])
         return
@@ -622,7 +589,7 @@ local function VendorRowOnClick(frame, button)
     local decorIds = frame.decorIds
     if not decorIds or #decorIds == 0 then return end
     if button == "RightButton" then
-        addon.ContextMenu:ShowForDecor(frame, decorIds[1])
+        addon.ContextMenu:ShowForDecor(frame, decorIds[1], { npcId = frame.npcId, zoneName = frame.zoneName })
         return
     end
     VendorsTab:HandleItemSelection({
@@ -663,7 +630,7 @@ end
 local function VendorDecorRowOnClick(row, button)
     local decorId = row.decorId
     if button == "RightButton" then
-        addon.ContextMenu:ShowForDecor(row, decorId)
+        addon.ContextMenu:ShowForDecor(row, decorId, { npcId = row.npcId, zoneName = row.zoneName })
         return
     end
     if IsShiftKeyDown() then
@@ -1176,8 +1143,7 @@ function VendorsTab:SetupVendorRow(frame, elementData)
     local faction = addon:GetVendorFaction(elementData.npcId, elementData.zoneName)
     if faction then
         frame.factionIcon:Show()
-        local atlas = faction == "Alliance" and "questlog-questtypeicon-alliance" or "questlog-questtypeicon-horde"
-        frame.factionIcon:SetAtlas(atlas)
+        frame.factionIcon:SetAtlas(addon.CONSTANTS.FACTION_ICON_ATLAS[faction])
     end
 
     local owned, total = addon:GetVendorCatalogCollectionProgress(elementData)
@@ -1668,10 +1634,7 @@ function VendorsTab:OpenToVendor(npcId, location)
     self.navigatingToVendor = GetVendorNavigationTarget(npcId) ~= nil
     local shown
     local ok = xpcall(function()
-        shown = addon.MainFrame:Show()
-        if shown then
-            addon.Tabs:SelectTab("VENDORS")
-        end
+        shown = addon.MainFrame:Show("VENDORS")
     end, CallErrorHandler)
     self.navigatingToVendor = nil
     if ok and shown then

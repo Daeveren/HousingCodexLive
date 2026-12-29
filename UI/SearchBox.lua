@@ -111,13 +111,10 @@ function SearchBox:Create(parent)
         self:CancelDebounce()
     end)
 
-    -- Apply text that was preserved by OnHide once the box is visible again.
+    -- Keep pending text through an intermediate reveal on a shortcut to another tab.
     frame:HookScript("OnShow", function()
-        if self.pendingSearchText == nil then return end
-
-        local pendingText = self.pendingSearchText
-        self.pendingSearchText = nil
-        self:ApplySearch(pendingText, true)
+        if self.pendingSearchText == nil or not addon:IsDecorSearchVisible() then return end
+        self:ApplySearch(self.pendingSearchText, true, true)
     end)
 
     return frame
@@ -140,7 +137,7 @@ function SearchBox:CancelDebounce()
     end
 end
 
-function SearchBox:ApplySearch(text, force)
+function SearchBox:ApplySearch(text, force, deferSearch)
     local searchText = NormalizeSearchText(text)
 
     -- Save for later if searcher not yet available (it is nil until the catalog load
@@ -160,6 +157,9 @@ function SearchBox:ApplySearch(text, force)
     self.lastSearchText = searchText
     self.pendingSearchText = nil
 
+    -- Opening the window or entering Decor can run this queued search immediately.
+    if deferSearch then addon.needsGridRefresh = true end
+
     addon:Debug("SearchBox: Applying search: " .. tostring(searchText))
 
     -- Batch searcher mutations to avoid redundant intermediate searches
@@ -174,7 +174,7 @@ function SearchBox:ApplySearch(text, force)
             addon.catalogSearcher:SetFilteredCategoryID(nil)
             addon.catalogSearcher:SetFilteredSubcategoryID(nil)
         end
-    end)
+    end, deferSearch)
 
     -- Do not save filters here: the DATA_LOADED replay below runs before Filters restores
     -- them, so a save would overwrite the player's choices. Search text is never saved.

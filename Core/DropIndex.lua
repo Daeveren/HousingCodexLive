@@ -80,33 +80,34 @@ local function FormatDropSourceText(category, sourceName)
     return displayName
 end
 
--- Build a flat decorId → localized source-name reverse lookup from DropSourceData.
--- Runs eagerly on DATA_LOADED so ResolveRecord can backfill sourceText on hidden items
--- even before the DropsTab/ProgressTab hierarchy is ever built.
-function addon:BuildDropSourceLookup()
-    if not self.DropSourceData then return end
-    if self.dropSourceLookupBuilt then return end
-    self.decorDropSourceText = self.decorDropSourceText or {}
-    wipe(self.decorDropSourceText)
-    wipe(self.dropPriceSources)
+local function BuildDropSourceTexts(sourceDataByCategory, priceSources)
+    local sourceTexts = {}
     local sourceTextPriority = {}
-    for category, sources in pairs(self.DropSourceData) do
+    for category, sources in pairs(sourceDataByCategory) do
         for _, sourceData in ipairs(sources) do
             local sourceText = FormatDropSourceText(category, sourceData.sourceName)
             if sourceText then
                 local priority = SOURCE_TEXT_PRIORITY[category] or 99
                 for _, decorId in ipairs(sourceData.decorIds or {}) do
-                    if sourceData.itemCosts and sourceData.itemCosts[decorId] then
-                        self.dropPriceSources[decorId] = sourceData
+                    if priceSources and sourceData.itemCosts and sourceData.itemCosts[decorId] then
+                        priceSources[decorId] = sourceData
                     end
                     if not sourceTextPriority[decorId] or priority < sourceTextPriority[decorId] then
-                        self.decorDropSourceText[decorId] = sourceText
+                        sourceTexts[decorId] = sourceText
                         sourceTextPriority[decorId] = priority
                     end
                 end
             end
         end
     end
+    return sourceTexts
+end
+
+-- Build the localized source text and static prices before hidden items can first resolve.
+function addon:BuildDropSourceLookup()
+    if not self.DropSourceData or self.dropSourceLookupBuilt then return end
+    wipe(self.dropPriceSources)
+    self.decorDropSourceText = BuildDropSourceTexts(self.DropSourceData, self.dropPriceSources)
     self.dropSourceLookupBuilt = true
 end
 
@@ -278,8 +279,6 @@ end
 --------------------------------------------------------------------------------
 
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKind)
-    wipe(addon.dropCategoryProgressCache)
-    addon.dropUniqueProgressCache = nil
     -- A storage refresh lets lookups that found nothing try again.
     if updateKind == "bulk" then
         addon:ResolveDropShopRecords()
@@ -290,24 +289,27 @@ end)
 -- Where boss names come from the client (Locales/GameStrings.lua), it may not know them yet when
 -- this file loads. Builds the source texts again and replaces the ones records already copied.
 local function RefreshJournalSourceTexts()
-    local previous = addon.decorDropSourceText or {}
-    addon.decorDropSourceText = {}
-    addon.dropSourceLookupBuilt = false
-    addon:BuildDropSourceLookup()
+    local previous = addon.decorDropSourceText
+    addon.decorDropSourceText = BuildDropSourceTexts(addon.DropSourceData)
     for decorId, oldText in pairs(previous) do
         local newText = addon.decorDropSourceText[decorId]
-        for _, record in ipairs({ addon.decorRecords[decorId] or {}, addon.fallbackRecords[decorId] or {} }) do
-            if record.sourceText == oldText and newText ~= oldText then
-                record.sourceText = newText
-                addon.byWordIndexBuilt = false
+        if newText ~= oldText then
+            for _, record in ipairs({ addon.decorRecords[decorId] or {}, addon.fallbackRecords[decorId] or {} }) do
+                if record.sourceText == oldText then
+                    record.sourceText = newText
+                    addon.byWordIndexBuilt = false
+                end
             end
         end
     end
 end
 
 addon:RegisterInternalEvent("DATA_LOADED", function()
-    if addon.GetJournalSourceName then RefreshJournalSourceTexts() end
-    addon:BuildDropSourceLookup()
+    if addon.dropSourceLookupBuilt and addon.GetJournalSourceName then
+        RefreshJournalSourceTexts()
+    else
+        addon:BuildDropSourceLookup()
+    end
     addon:ResolveDropShopRecords()
     ResolvePricedDrops()
     addon:EnrichDropSourceText()

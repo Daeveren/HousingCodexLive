@@ -180,7 +180,7 @@ function ContainerOverlay:UpdateButton(button, itemID)
 end
 
 -- Update all buttons in a container frame
-function ContainerOverlay:UpdateContainerFrame(frame, changedBagID)
+function ContainerOverlay:UpdateContainerFrame(frame, changedBagIDs)
     if not addon.IsFrameShown(frame) then return end
     if not frame.EnumerateItems then return end
 
@@ -189,7 +189,7 @@ function ContainerOverlay:UpdateContainerFrame(frame, changedBagID)
             local bagID = itemButton:GetBagID()
             if not IsSafeValue(bagID) then
                 HideButtonOverlay(itemButton)
-            elseif changedBagID == nil or bagID == changedBagID then
+            elseif not changedBagIDs or changedBagIDs[bagID] then
                 HideButtonOverlay(itemButton)
                 local slotID = itemButton:GetID()
                 local itemID
@@ -222,22 +222,11 @@ local function IsBankPanelVisible()
 end
 
 -- Update all visible container frames (individual bags + combined view)
-function ContainerOverlay:UpdateAllContainerFrames()
+function ContainerOverlay:UpdateAllContainerFrames(changedBagIDs)
     for i = 1, NUM_CONTAINER_FRAMES do
-        self:UpdateContainerFrame(_G["ContainerFrame"..i])
+        self:UpdateContainerFrame(_G["ContainerFrame"..i], changedBagIDs)
     end
-    self:UpdateContainerFrame(ContainerFrameCombinedBags)
-end
-
-function ContainerOverlay:UpdateVisibleBag(bagID)
-    if not IsSafeValue(bagID) or not ShouldShowAnyContainerOverlay() then return end
-
-    for i = 1, NUM_CONTAINER_FRAMES do
-        self:UpdateContainerFrame(_G["ContainerFrame"..i], bagID)
-    end
-    self:UpdateContainerFrame(ContainerFrameCombinedBags, bagID)
-
-    self:UpdateVisibleBankPanel(bagID)
+    self:UpdateContainerFrame(ContainerFrameCombinedBags, changedBagIDs)
 end
 
 -- Hide all overlays on every tracked button
@@ -250,14 +239,14 @@ end
 -- Read active bank slots and update only our overlays. Calling Blizzard's
 -- RefreshAllItemsForSelectedTab would rewrite its button state in addon context.
 -- BankFrame.BankPanel hosts both character and account (warband) bank tabs.
-function ContainerOverlay:UpdateVisibleBankPanel(changedBagID)
+function ContainerOverlay:UpdateVisibleBankPanel(changedBagIDs)
     local bankPanel = BankFrame and BankFrame.BankPanel
     if not IsBankPanelVisible() or not bankPanel.EnumerateValidItems then return end
 
-    if changedBagID ~= nil then
-        if not IsSafeValue(changedBagID) or not bankPanel.GetSelectedTabID then return end
+    if changedBagIDs then
+        if not bankPanel.GetSelectedTabID then return end
         local selectedTabID = bankPanel:GetSelectedTabID()
-        if not IsSafeValue(selectedTabID) or selectedTabID ~= changedBagID then return end
+        if not IsSafeValue(selectedTabID) or not changedBagIDs[selectedTabID] then return end
     end
 
     -- Unlike the container iterator, this reads the active pool without GetBagSize.
@@ -302,10 +291,12 @@ end
 
 local function FlushPendingBagUpdates()
     bagRefreshScheduled = false
-    for bagID in pairs(pendingBagUpdates) do
-        pendingBagUpdates[bagID] = nil
-        ContainerOverlay:UpdateVisibleBag(bagID)
-    end
+    local changedBagIDs = pendingBagUpdates
+    pendingBagUpdates = {}
+    if not ShouldShowAnyContainerOverlay() then return end
+
+    ContainerOverlay:UpdateAllContainerFrames(changedBagIDs)
+    ContainerOverlay:UpdateVisibleBankPanel(changedBagIDs)
 end
 
 local function QueueBagUpdate(bagID)

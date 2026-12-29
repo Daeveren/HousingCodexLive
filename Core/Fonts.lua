@@ -66,6 +66,10 @@ function addon:SetCustomFontEnabled(enabled)
     if not (self.db and self.db.settings) then return end
     self.db.settings.useCustomFont = enabled == true
     self:ApplyFontSettings()
+    -- The texts wrap differently now
+    for _, pane in pairs({ self.Preview, self.WishlistFrame }) do
+        pane:RecalculateDetailsHeight()
+    end
     if self.Settings and self.Settings.UpdateCustomFontButtonText then
         self.Settings.UpdateCustomFontButtonText()
     end

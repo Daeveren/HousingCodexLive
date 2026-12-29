@@ -32,6 +32,9 @@ addon.catalogSearcher = nil
 -- The searcher the load owns, from creation until it is retired. Private during a load;
 -- after the initial build it is the same object as addon.catalogSearcher.
 local activeSearcher = nil
+-- The native callback has no request ID. Keep one storage search in flight and
+-- fold further ownership changes into a single follow-up. User searches win.
+local storageRefresh = nil
 addon.loadRetryCount = 0
 addon.loadAttemptReasons = {}
 addon.freshSearchTried = false
@@ -360,6 +363,7 @@ end
 local function RetireSearcher(self)
     self.searcherGeneration = (self.searcherGeneration or 0) + 1
     activeSearcher = nil
+    storageRefresh = nil
     self.catalogSearcher = nil
 end
 
@@ -676,6 +680,13 @@ function addon:LoadData()
     self.searchTimeoutTimer = timeoutTimer
 end
 
+-- A shortcut can briefly reveal Decor before selecting its actual destination.
+function addon:IsDecorSearchVisible()
+    local window = self.MainFrame
+    return window and window:IsShown() and self.Tabs and self.Tabs:GetCurrentTab() == "DECOR"
+        and (not window.openingDestinationTab or window.openingDestinationTab == "DECOR")
+end
+
 function addon:ProcessSearchResults(searcher, generation)
     searcher = searcher or activeSearcher
     if generation and not IsCurrentSearcher(self, searcher, generation) then
@@ -692,14 +703,25 @@ function addon:ProcessSearchResults(searcher, generation)
 
     self.loadingInProgress = false
 
-    -- Get search results (NOT GetAllSearchItems which returns source collection)
-    local entryVariantIDs = searcher:GetCatalogSearchResults()
-
-    -- If data already loaded, this is a filter/search update
+    -- Post-load results serve only the Decor grid. Reopening the window or returning to
+    -- Decor will search with the current parameters; the initial catalog always builds.
     if self.dataLoaded then
-        self:OnSearchResultsUpdated(entryVariantIDs)
+        local refresh = storageRefresh
+        storageRefresh = nil
+        if not self.MainFrame or not self.MainFrame:IsShown() then
+            self.needsGridRefresh = true
+        elseif self:IsDecorSearchVisible() then
+            if refresh == "rerun" then
+                self:RunSearchNow("storage updated", true)
+            else
+                self:OnSearchResultsUpdated(searcher:GetCatalogSearchResults(), refresh ~= nil)
+            end
+        end
         return
     end
+
+    -- Get search results (NOT GetAllSearchItems which returns source collection)
+    local entryVariantIDs = searcher:GetCatalogSearchResults()
 
     -- Initial load: build all records
     if not entryVariantIDs or #entryVariantIDs == 0 then
@@ -788,7 +810,8 @@ function addon:ProcessSearchResults(searcher, generation)
             self:Debug(string.format("Skipped %d records whose catalog lookup failed", lookupErrors))
         end
 
-        -- Fire loaded event
+        -- A listener can retire this searcher before the deferred tracking pass starts.
+        local trackingGeneration = self.searcherGeneration
         self:FireEvent(self.Events.DATA_LOADED, recordCount)
 
         local decorTotal = self:GetVisibleDecorRecordCount()
@@ -797,7 +820,7 @@ function addon:ProcessSearchResults(searcher, generation)
         self:Print(string.format(self.L["LOADED_MESSAGE"], collectedPct))
 
         C_Timer.After(0, function()
-            if self.dataLoaded then
+            if self.dataLoaded and self.searcherGeneration == trackingGeneration then
                 self:UpdateAllTrackingStatus()
             end
         end)
@@ -868,7 +891,7 @@ function addon:ProcessSearchResults(searcher, generation)
     RunBatch()
 end
 
-function addon:OnSearchResultsUpdated(entryVariantIDs)
+function addon:OnSearchResultsUpdated(entryVariantIDs, preserveView)
     local recordIDs = {}
     local seen = {}
     -- Collect unique IDs from search results
@@ -882,7 +905,7 @@ function addon:OnSearchResultsUpdated(entryVariantIDs)
     end
 
     self:Debug("Search results updated: " .. #recordIDs .. " items")
-    self:FireEvent("SEARCH_RESULTS_UPDATED", recordIDs)
+    self:FireEvent("SEARCH_RESULTS_UPDATED", recordIDs, preserveView)
 end
 
 function addon:GetCategoryInfo(categoryID)
@@ -1095,15 +1118,13 @@ end
 function addon:GetAllRecordIDs()
     if self.cachedAllRecordIDs then return self.cachedAllRecordIDs end
     local ids = {}
-    local seen = {}
     for recordID in pairs(self.decorRecords) do
         ids[#ids + 1] = recordID
-        seen[recordID] = true
     end
     -- Include hidden-catalog items resolved into fallbackRecords; skip the
     -- `false` negative-cache sentinel that marks confirmed-unresolvable IDs.
     for recordID, record in pairs(self.fallbackRecords) do
-        if record ~= false and not seen[recordID] then
+        if record ~= false and not self.decorRecords[recordID] then
             ids[#ids + 1] = recordID
         end
     end
@@ -1120,56 +1141,70 @@ function addon:UpdateAllTrackingStatus()
 
     local trackableCount = 0
     local trackingCount = 0
+    local changed = false
 
     local function UpdateRecordTrackingFlags(recordID, record)
+        local wasTracking, wasTrackable = record.isTracking, record.isTrackable
         if IsTrackable then
-            record.isTrackable = IsTrackable(TRACKING_TYPE_DECOR, recordID)
+            record.isTrackable = IsTrackable(TRACKING_TYPE_DECOR, recordID) or false
             if record.isTrackable then
                 trackableCount = trackableCount + 1
             end
         end
 
         if IsTracking then
-            record.isTracking = IsTracking(TRACKING_TYPE_DECOR, recordID)
+            record.isTracking = IsTracking(TRACKING_TYPE_DECOR, recordID) or false
             if record.isTracking then
                 trackingCount = trackingCount + 1
             end
         end
+        changed = changed or wasTracking ~= record.isTracking or wasTrackable ~= record.isTrackable
     end
 
-    for recordID, record in pairs(self.decorRecords) do
-        UpdateRecordTrackingFlags(recordID, record)
-    end
-
-    -- Also update fallback records (hidden-catalog items resolved via ResolveRecord)
-    for recordID, record in pairs(self.fallbackRecords) do
-        if record then  -- Skip false sentinel (negative cache)
-            UpdateRecordTrackingFlags(recordID, record)
+    -- Snapshot IDs, not records. A bulk update may replace a fallback between batches.
+    -- Newly resolved fallbacks get their tracking flags in ResolveRecord itself.
+    local generation = self.searcherGeneration
+    local ids = self:GetAllRecordIDs()
+    local index = 1
+    local function ProcessBatch()
+        if generation ~= self.searcherGeneration then return end
+        local last = math.min(index + CATALOG_BUILD_BATCH_SIZE - 1, #ids)
+        while index <= last do
+            local recordID = ids[index]
+            local record = self:GetRecord(recordID)
+            if record then UpdateRecordTrackingFlags(recordID, record) end
+            index = index + 1
         end
+        if index <= #ids then
+            C_Timer.After(0, ProcessBatch)
+            return
+        end
+        self:Debug(string.format("Tracking status: %d trackable, %d tracking", trackableCount, trackingCount))
+        if changed then self:FireEvent("TRACKING_CHANGED") end
     end
-
-    self:Debug(string.format("Tracking status: %d trackable, %d tracking", trackableCount, trackingCount))
+    ProcessBatch()
 end
 
 function addon:UpdateRecordTrackingStatus(recordID, isTrackedHint)
     local record = self:GetRecord(recordID)
     if not record or not C_ContentTracking or not TRACKING_TYPE_DECOR then return end
 
-    local wasTracking = record.isTracking
+    local wasTracking, wasTrackable = record.isTracking, record.isTrackable
 
     if C_ContentTracking.IsTrackable then
-        record.isTrackable = C_ContentTracking.IsTrackable(TRACKING_TYPE_DECOR, recordID)
+        record.isTrackable = C_ContentTracking.IsTrackable(TRACKING_TYPE_DECOR, recordID) or false
     end
 
     -- Use hint if provided (from CONTENT_TRACKING_UPDATE), otherwise query API
     if isTrackedHint ~= nil then
         record.isTracking = isTrackedHint
     elseif C_ContentTracking.IsTracking then
-        record.isTracking = C_ContentTracking.IsTracking(TRACKING_TYPE_DECOR, recordID)
+        record.isTracking = C_ContentTracking.IsTracking(TRACKING_TYPE_DECOR, recordID) or false
     end
 
-    if wasTracking ~= record.isTracking then
-        self:FireEvent("TRACKING_CHANGED", recordID, record.isTracking)
+    local eligibilityChanged = wasTrackable ~= record.isTrackable
+    if wasTracking ~= record.isTracking or eligibilityChanged then
+        self:FireEvent("TRACKING_CHANGED", recordID, record.isTracking, eligibilityChanged)
     end
 end
 
@@ -1259,6 +1294,7 @@ end)
 local pendingSearchTimer = nil
 
 function addon:RequestSearch()
+    storageRefresh = nil
     if pendingSearchTimer then return end  -- Coalesce rapid calls
     if not self.catalogSearcher then return end
 
@@ -1288,12 +1324,25 @@ function addon:IsSearchPending()
 end
 
 -- Cancel any pending debounced search and run immediately
-function addon:RunSearchNow(reason)
+function addon:RunSearchNow(reason, preserveView)
+    -- Set before RunSearch, which may deliver results synchronously.
+    storageRefresh = preserveView and self.catalogSearcher and "running" or nil
     self:CancelPendingSearch()
     if self.catalogSearcher then
         self:CountDebug("search", reason or "unknown")
         self.catalogSearcher:RunSearch()
     end
+end
+
+local function RefreshDecorAfterStorage(reason)
+    if not addon:IsDecorSearchVisible() then return end
+    local pending = addon:IsSearchPending()
+    if storageRefresh and pending then
+        storageRefresh = "rerun"
+        return
+    end
+    -- An outstanding filter, sort or query change still needs its usual reset.
+    addon:RunSearchNow(reason, not pending)
 end
 
 -- Toggle searcher auto-update on parameter changes (enable while frame visible)
@@ -1307,7 +1356,7 @@ end
 -- Reentrant-safe (nested calls defer to outermost); error-safe via xpcall (no search on error)
 local batchDepth = 0
 
-function addon:WithSearcherBatchUpdate(reason, fn)
+function addon:WithSearcherBatchUpdate(reason, fn, deferSearch)
     batchDepth = batchDepth + 1
     if batchDepth == 1 then
         self:SetSearcherVisible(false)
@@ -1316,11 +1365,16 @@ function addon:WithSearcherBatchUpdate(reason, fn)
     local ok = xpcall(fn, CallErrorHandler)
 
     batchDepth = math.max(0, batchDepth - 1)
-    if batchDepth == 0 then
-        self:SetSearcherVisible(self.MainFrame and self.MainFrame:IsShown() or false)
-        if ok then
-            self:RunSearchNow(reason)
-        end
+    if batchDepth > 0 then return end
+
+    self:SetSearcherVisible(self.MainFrame and self.MainFrame:IsShown() or false)
+    if not ok then return end
+
+    if deferSearch then
+        -- A tab or window search in this frame consumes the queued request.
+        self:RequestSearch()
+    else
+        self:RunSearchNow(reason)
     end
 end
 
@@ -1387,16 +1441,20 @@ addon:RegisterWoWEvent("HOUSING_STORAGE_ENTRY_UPDATED", function(entryVariantID)
             end
         end
 
-        -- Invalidate count cache after index patch (targeted path bypasses BuildCollectedIndex)
-        wipe(addon.countCache)
+        -- Extra copies affect quantity, not membership. Recovery remains conservative.
+        if collectionStateChanged or wasStale then
+            wipe(addon.countCache)
+        else
+            addon.countCache.visibleTotalDecorOwned = nil
+        end
     end
 
     -- Listeners run synchronously (and under xpcall), so the resync flag covers exactly this event.
     resyncRecordID = wasStale and recordID or nil
     addon:FireEvent("RECORD_OWNERSHIP_UPDATED", recordID, collectionStateChanged, "targeted")
     resyncRecordID = nil
-    if collectionStateChanged and addon.MainFrame and addon.MainFrame:IsShown() then
-        addon:RunSearchNow("ownership changed")
+    if collectionStateChanged then
+        RefreshDecorAfterStorage("ownership changed")
     end
 end)
 
@@ -1456,14 +1514,12 @@ local function ProcessStorageUpdate(generation)
         -- ALWAYS: Fire ownership event (needed by LDB, WishlistFrame, QuestsTab, AchievementsTab)
         addon:FireEvent("RECORD_OWNERSHIP_UPDATED", nil, true, "bulk")
 
-        -- CONDITIONAL: Heavy search only when MainFrame visible
-        if addon.MainFrame and addon.MainFrame:IsShown() then
-            addon:Debug("Storage updated (visible), re-running search")
-            addon:RunSearchNow("storage updated")
-        else
-            addon:Debug("Storage updated (hidden), deferring search")
+        -- Recheck the destination after the last batch. Other tabs refresh through
+        -- the ownership event above and Decor will search when selected.
+        if not addon.MainFrame or not addon.MainFrame:IsShown() then
             addon.needsFullRefresh = true
         end
+        RefreshDecorAfterStorage("storage updated")
     end
 
     local function ProcessBatch()

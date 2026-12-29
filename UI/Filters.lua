@@ -86,7 +86,7 @@ end
 -- Trackable Filter
 --------------------------------------------------------------------------------
 
-function Filters:SetTrackableState(state)
+function Filters:SetTrackableState(state, skipApply)
     if not TRACKABLE_STATES[state] then
         addon:Debug("Invalid trackable state: " .. tostring(state))
         return
@@ -98,7 +98,9 @@ function Filters:SetTrackableState(state)
     PersistFilter("trackableState", state)
 
     -- Fire event to trigger grid re-filter (post-search filter)
-    addon:FireEvent("FILTER_CHANGED")
+    if not skipApply then
+        addon:FireEvent("FILTER_CHANGED")
+    end
 
     addon:Debug("Trackable state set to: " .. state)
 end
@@ -282,6 +284,17 @@ function Filters:PruneUnknownCurrencyFilters()
     return changed
 end
 
+local function AddDecorCurrencyKey(byDecorID, decorId, key)
+    local currencies = byDecorID[decorId]
+    if not currencies then
+        byDecorID[decorId] = key
+    elseif type(currencies) == "table" then
+        currencies[key] = true
+    elseif currencies ~= key then
+        byDecorID[decorId] = { [currencies] = true, [key] = true }
+    end
+end
+
 function Filters:EnsureCurrencyLookup()
     if self.currencyLookupBuilt then return true end
 
@@ -295,24 +308,27 @@ function Filters:EnsureCurrencyLookup()
     local byDecorID = {}
     local currencyKeySet = {}
     local currencyKeys = {}
+    local itemKeys = {}
 
     for _, expansionData in pairs(addon.vendorHierarchy or {}) do
         for _, vendors in pairs(expansionData.zones or {}) do
             for _, vendorData in ipairs(vendors) do
                 for _, decorId in ipairs(vendorData.decorIds or {}) do
-                    byDecorID[decorId] = byDecorID[decorId] or {}
-                    addon:AddVendorDecorCurrencyKeys(vendorData, decorId, byDecorID[decorId])
+                    addon:AddVendorDecorCurrencyKeys(vendorData, decorId, itemKeys)
+                    for key in pairs(itemKeys) do
+                        AddDecorCurrencyKey(byDecorID, decorId, key)
+                        currencyKeySet[key] = true
+                    end
+                    wipe(itemKeys)
                 end
             end
         end
     end
 
     for decorId, source in pairs(addon.dropPriceSources or {}) do
-        byDecorID[decorId] = byDecorID[decorId] or {}
-        byDecorID[decorId][source.currencyName] = true
-    end
-    for _, keys in pairs(byDecorID) do
-        for key in pairs(keys) do currencyKeySet[key] = true end
+        local key = source.currencyName
+        AddDecorCurrencyKey(byDecorID, decorId, key)
+        currencyKeySet[key] = true
     end
     for key in pairs(currencyKeySet) do currencyKeys[#currencyKeys + 1] = key end
     table.sort(currencyKeys, function(a, b)
@@ -349,15 +365,22 @@ function Filters:GetCurrencyFilterOptions()
     return options
 end
 
-function Filters:PassesCurrencyFilter(record)
-    if not self:EnsureCurrencyLookup() then return true end
-    if not self:HasActiveCurrencyFilter(true) then return true end
+function Filters:GetActiveCurrencySelection()
+    if self:EnsureCurrencyLookup() and self:HasActiveCurrencyFilter(true) then
+        return self:GetCurrencyFilter()
+    end
+end
+
+function Filters:PassesCurrencyFilter(record, selected)
+    if not selected then return true end
     if not record or not record.recordID then return false end
 
     local currencies = self.decorCurrencyKeys and self.decorCurrencyKeys[record.recordID]
     if not currencies then return false end
 
-    local selected = self:GetCurrencyFilter()
+    if type(currencies) ~= "table" then
+        return selected[currencies] == true
+    end
     for currencyKey in pairs(currencies) do
         if selected[currencyKey] == true then
             return true
@@ -409,11 +432,6 @@ function Filters:HasSelectedAddedPatch()
     return false
 end
 
--- Patchless decor is shown only after Uncheck All; ticking any patch hides it
-function Filters:IsNoAddedPatchSelected()
-    return not self:HasSelectedAddedPatch()
-end
-
 function Filters:SetAddedPatchEnabled(patch, enabled, skipApply)
     if not patch then return end
 
@@ -443,13 +461,14 @@ function Filters:SetAllAddedPatchesEnabled(enabled, skipApply)
     end
 end
 
-function Filters:PassesAddedPatchFilter(record)
-    if not self:HasActiveAddedPatchFilter() then return true end
+function Filters:PassesAddedPatchFilter(record, selected, hasSelectedPatch)
+    if not selected then return true end
     if not record then return false end
     if not record.addedPatch or record.addedPatch == "" then
-        return self:IsNoAddedPatchSelected()
+        -- Patchless decor is shown only after Uncheck All.
+        return not hasSelectedPatch
     end
-    return self:IsAddedPatchSelected(record.addedPatch) == true
+    return selected[record.addedPatch] ~= false
 end
 
 -- Returns true if id exists in a numerically-indexed list
@@ -463,47 +482,57 @@ end
 -- Filter a list of record IDs to only include those passing searcher-level filters
 -- Used to filter client-side text search results that bypass the native searcher
 function Filters:FilterBySearcherRules(recordIDs)
+    if #recordIDs == 0 then return {} end
+
+    local rules = self:GetSearcherFilterState()
     local filtered = {}
     for _, id in ipairs(recordIDs) do
         local record = addon:GetRecord(id)
-        if record and self:PassesSearcherFilters(record) then
+        if self:PassesSearcherFilters(record, rules) then
             table.insert(filtered, id)
         end
     end
     return filtered
 end
 
+function Filters:GetSearcherFilterState()
+    local rules = {
+        showCollected = self.showCollected,
+        showUncollected = self.showUncollected,
+        allowIndoors = true,
+        allowOutdoors = true,
+    }
+    local searcher = addon.catalogSearcher
+    if searcher then
+        -- Direct category navigation can write the searcher without mirroring the sidebar.
+        rules.categoryID = searcher.GetFilteredCategoryID and searcher:GetFilteredCategoryID()
+        rules.subcategoryID = searcher.GetFilteredSubcategoryID and searcher:GetFilteredSubcategoryID()
+        rules.allowIndoors = searcher:IsAllowedIndoorsActive()
+        rules.allowOutdoors = searcher:IsAllowedOutdoorsActive()
+        rules.customizableOnly = searcher:IsCustomizableOnlyActive()
+    end
+    return rules
+end
+
 -- Check if a record passes the current searcher-level filters
-function Filters:PassesSearcherFilters(record)
+function Filters:PassesSearcherFilters(record, rules)
     if not record then return false end
 
     -- Collection filter: record must match at least one enabled state
     -- (both enabled = show all, neither enabled = show nothing)
-    local matchesCollection = (self.showCollected and record.isCollected)
-                           or (self.showUncollected and not record.isCollected)
+    local matchesCollection = (rules.showCollected and record.isCollected)
+                           or (rules.showUncollected and not record.isCollected)
     if not matchesCollection then return false end
 
-    local searcher = addon.catalogSearcher
-    if searcher then
-        -- Category/subcategory filter: read from the searcher (authoritative state).
-        -- UI state (focusedCategoryID/selectedCategoryID) can diverge — the direct-
-        -- selection path writes the searcher directly without populating focusedCategoryID.
-        local filteredCat = searcher.GetFilteredCategoryID and searcher:GetFilteredCategoryID()
-        if filteredCat and record.categoryIDs and not ContainsID(record.categoryIDs, filteredCat) then
-            return false
-        end
-        local filteredSub = searcher.GetFilteredSubcategoryID and searcher:GetFilteredSubcategoryID()
-        if filteredSub and record.subcategoryIDs and not ContainsID(record.subcategoryIDs, filteredSub) then
-            return false
-        end
-
-        -- Indoor/outdoor and dyeable filters (from searcher state)
-        local isIndoorOnly = record.isIndoors and not record.isOutdoors
-        local isOutdoorOnly = record.isOutdoors and not record.isIndoors
-        if not searcher:IsAllowedIndoorsActive() and isIndoorOnly then return false end
-        if not searcher:IsAllowedOutdoorsActive() and isOutdoorOnly then return false end
-        if searcher:IsCustomizableOnlyActive() and not record.canCustomize then return false end
+    if rules.categoryID and record.categoryIDs and not ContainsID(record.categoryIDs, rules.categoryID) then
+        return false
     end
+    if rules.subcategoryID and record.subcategoryIDs and not ContainsID(record.subcategoryIDs, rules.subcategoryID) then
+        return false
+    end
+    if not rules.allowIndoors and record.isIndoors and not record.isOutdoors then return false end
+    if not rules.allowOutdoors and record.isOutdoors and not record.isIndoors then return false end
+    if rules.customizableOnly and not record.canCustomize then return false end
 
     return true
 end
@@ -680,7 +709,7 @@ function Filters:ResetAllFilters(options)
             end
         end
 
-        -- Flags are set directly: each setter redraws the list, and SetTrackableState below does it once
+        -- Set flags without redrawing until the full reset is ready.
         SetCollectionFlag("showPlacedOnly", false)
 
         -- Reset category/subcategory filters
@@ -695,8 +724,9 @@ function Filters:ResetAllFilters(options)
         self:SetCollectionDirect(true, true)
         SetCollectionFlag("showWishlistOnly", false)
         SetCollectionFlag("showPromoOnly", false)
-        if not options.preserveGlobalVisibility then
-            self:SetHideShopItems(false)
+        local visibilityChanged = self.hideShopItems and not options.preserveGlobalVisibility
+        if visibilityChanged then
+            SetCollectionFlag("hideShopItems", false)
         end
         self:ClearCurrencyFilter(true)
         self:SetAllAddedPatchesEnabled(true, true)
@@ -713,8 +743,11 @@ function Filters:ResetAllFilters(options)
             end
         end
 
-        -- Last, because it fires FILTER_CHANGED and the grid reads all of the above then
-        self:SetTrackableState("all")
+        self:SetTrackableState("all", true)
+        if visibilityChanged then
+            addon:NotifyDecorVisibilityChanged(nil, "reset-hide-shop-items")
+        end
+        addon:FireEvent("FILTER_CHANGED")
     end)
 
     -- Save the reset state

@@ -347,27 +347,6 @@ function Grid:UpdateSortDropdownText(dropdown)
     dropdown:SetDefaultText(GetSortLabel(addon:GetSortType()))
 end
 
--- Update ownership display on a single tile (used by initializer and targeted ownership updates)
-local function UpdateTileOwnershipDisplay(tile, record)
-    local showIndicators = addon.db and addon.db.settings and addon.db.settings.showCollectedIndicator
-    if showIndicators and record and record.numPlaced and record.numPlaced > 0 then
-        tile.placed:SetText(record.numPlaced)
-        tile.placed:Show()
-        tile.quantity:ClearAllPoints()
-        tile.quantity:SetPoint("RIGHT", tile.placed, "LEFT", -5, 0)
-    else
-        tile.placed:Hide()
-        tile.quantity:ClearAllPoints()
-        tile.quantity:SetPoint("BOTTOMRIGHT", -4, 3)
-    end
-    if showIndicators and record and record.totalOwned and record.totalOwned > 0 then
-        tile.quantity:SetText(record.totalOwned)
-        tile.quantity:Show()
-    else
-        tile.quantity:Hide()
-    end
-end
-
 function Grid:CreateScrollBox(parent, tileSize)
     -- Create container frame below toolbar
     local container = CreateFrame("Frame", nil, parent)
@@ -455,7 +434,7 @@ function Grid:CreateScrollBox(parent, tileSize)
         addon:SetupTileDisplay(tile, record, CAMERA_MAINTAIN)
 
         -- Placed + owned count indicators
-        UpdateTileOwnershipDisplay(tile, record)
+        addon:UpdateTileOwnershipDisplay(tile, record)
 
         -- Wishlist star badge
         if tile.wishlistStar then
@@ -488,6 +467,10 @@ end
 -- Run the searcher (it already holds current filter state), else show all records
 local function RunDecorSearch(reason)
     if addon.catalogSearcher then
+        if not addon.MainFrame or not addon.MainFrame:IsShown() then
+            addon.needsGridRefresh = true
+            return
+        end
         addon:RunSearchNow(reason)
     else
         Grid:SetData(addon:GetAllRecordIDs())
@@ -512,11 +495,7 @@ function Grid:Create(parent)
 
     addon:Debug("Grid created with tile size: " .. self.tileSize)
 
-    -- Populate grid if data is already loaded and we're on DECOR tab
-    -- This handles the case where DATA_LOADED and TAB_CHANGED fired before Grid was created
-    if addon.dataLoaded and addon.Tabs and addon.Tabs:GetCurrentTab() == "DECOR" then
-        RunDecorSearch("Grid:Create initial")
-    end
+    -- TAB_CHANGED populates the grid after the content-area initializer returns.
 end
 
 function Grid:UpdateResultCount()
@@ -586,50 +565,73 @@ end
 -- Store unfiltered IDs for re-filtering without new search
 Grid.unfilteredRecordIDs = {}
 
-local function PassesAllPostSearchFilters(recordID, record)
-    return record
+local function PassesAllPostSearchFilters(recordID, record, currencyFilter, patchFilter, hasSelectedPatch, recordPositions)
+    if not (record
         and addon:ShouldDisplayDecor(recordID, record)
         and addon.Filters:PassesTrackableFilter(record)
         and addon.Filters:PassesWishlistFilter(record)
-        and addon.Filters:PassesPlacedFilter(record)
         and addon.Filters:PassesPromoFilter(record)
-        and addon.Filters:PassesCurrencyFilter(record)
-        and addon.Filters:PassesAddedPatchFilter(record)
+        and addon.Filters:PassesCurrencyFilter(record, currencyFilter)
+        and addon.Filters:PassesAddedPatchFilter(record, patchFilter, hasSelectedPatch)) then
+        return false
+    end
+    if addon.Filters:PassesPlacedFilter(record) then return true end
+    -- This record can enter the current list when it gains a placed copy.
+    if recordPositions then recordPositions[recordID] = false end
+    return false
 end
 
 -- Apply client-side filters that aren't supported by HousingCatalogSearcher
-function Grid:ApplyPostSearchFilters(recordIDs)
+function Grid:ApplyPostSearchFilters(recordIDs, currencyFilter, patchFilter, hasSelectedPatch, recordPositions)
     local filtered = {}
     for _, recordID in ipairs(recordIDs) do
         local record = addon:GetRecord(recordID)
-        if PassesAllPostSearchFilters(recordID, record) then
+        if PassesAllPostSearchFilters(recordID, record, currencyFilter, patchFilter, hasSelectedPatch, recordPositions) then
             table.insert(filtered, recordID)
         end
     end
     return filtered
 end
 
+local function GetSortFieldValue(recordID, fieldName)
+    local record = addon:GetRecord(recordID)
+    return record and record[fieldName] or 0
+end
+
 -- Sort record IDs by a field extracted from each record (descending order)
-local function SortByField(recordIDs, fieldName)
+local function SortByField(recordIDs, fieldName, previousIDs)
     local valueByID = {}
-    for _, recordID in ipairs(recordIDs) do
-        local rec = addon:GetRecord(recordID)
-        valueByID[recordID] = rec and rec[fieldName] or 0
+    local previousCount = previousIDs and #previousIDs or 0
+    local previousPosition
+    if previousIDs then
+        previousPosition = {}
+        for index, recordID in ipairs(previousIDs) do
+            previousPosition[recordID] = index
+        end
+    end
+    for index, recordID in ipairs(recordIDs) do
+        valueByID[recordID] = GetSortFieldValue(recordID, fieldName)
+        if previousPosition and not previousPosition[recordID] then
+            previousPosition[recordID] = previousCount + index
+        end
     end
 
     table.sort(recordIDs, function(a, b)
+        if previousPosition and valueByID[a] == valueByID[b] then
+            return previousPosition[a] < previousPosition[b]
+        end
         return valueByID[a] > valueByID[b]
     end)
 end
 
 -- Apply client-side sorting: the addon's own sort types, and A-Z, whose native order does not
 -- cover the IDs the addon appends
-function Grid:ApplyClientSideSort(recordIDs, sortType)
+function Grid:ApplyClientSideSort(recordIDs, sortType, previousIDs)
     if not recordIDs or #recordIDs == 0 then return recordIDs end
 
     local fieldName = CLIENT_SORT_FIELDS[sortType]
     if fieldName then
-        SortByField(recordIDs, fieldName)
+        SortByField(recordIDs, fieldName, previousIDs)
     elseif sortType == CONSTS.SORT_NATIVE_ALPHA then
         addon:SortByName(recordIDs,
             function(recordID)
@@ -666,17 +668,36 @@ local function MergeCandidates(candidates, source, include, sourceIsMap)
     return merged
 end
 
--- Promotional and Talebound records are already resolved when the catalog loads.
-local function PassesCachedRecordFilters(recordID)
-    local record = addon:GetRecord(recordID)
-    return record and addon.Filters:PassesSearcherFilters(record)
+local function HasSameOrder(oldIDs, newIDs)
+    if #oldIDs ~= #newIDs then return false end
+    for index, recordID in ipairs(oldIDs) do
+        if newIDs[index] ~= recordID then return false end
+    end
+    return true
 end
 
-function Grid:SetData(recordIDs)
+local function IsQuantitySort(sortType)
+    return sortType == CONSTS.SORT_CLIENT_QUANTITY or sortType == CONSTS.SORT_CLIENT_PLACED
+end
+
+local function GetDraftText()
+    return addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
+end
+
+local function GetAppliedSearchText()
+    local searcher = addon.catalogSearcher
+    if not searcher or not searcher.GetSearchText then return GetDraftText() end
+    -- A nil query means the search was cleared, even if a new draft is visible.
+    return addon:NormalizeSearchText(searcher:GetSearchText() or "")
+end
+
+function Grid:SetData(recordIDs, preserveView, searchText)
     if not self.scrollBox or not self.dataProvider then return end
 
-    -- Store unfiltered IDs for re-filtering
+    -- Keep the query with the unfiltered IDs so a live refresh can't mix results with a draft edit.
     self.unfilteredRecordIDs = recordIDs or {}
+    searchText = searchText or GetDraftText()
+    self.displayedSearchText = searchText
 
     -- Under Promo-only with no typed search and advanced filters at default,
     -- augment the candidate set with all promotional decorIDs. The native
@@ -691,9 +712,33 @@ function Grid:SetData(recordIDs)
     -- PassesSearcherFilters doesn't replicate those searcher-side rules, so
     -- augmented IDs would bypass the user's narrowed scope.
     local candidates = self.unfilteredRecordIDs
-    local searchText = addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
+    local patchFilter = addon.Filters:HasActiveAddedPatchFilter() and addon.Filters:GetAddedPatchFilter()
+    local hasSelectedPatch = patchFilter and addon.Filters:HasSelectedAddedPatch()
+
+    -- Only supplemental candidates need native filter checks. Read the searcher once
+    -- across all the supplement sources, even when more than one supplies records.
+    local searcherRules, advancedAtDefault
+    local function CanSupplement(ignorePatch)
+        if not ignorePatch and patchFilter and addon.catalogSearcher then return false end
+        if advancedAtDefault == nil then
+            advancedAtDefault = addon.Filters:AreAdvancedFiltersAtDefault(true)
+        end
+        return advancedAtDefault
+    end
+
+    local function PassesSupplementalFilters(record)
+        if not record then return false end
+        if not searcherRules then searcherRules = addon.Filters:GetSearcherFilterState() end
+        return addon.Filters:PassesSearcherFilters(record, searcherRules)
+    end
+
+    -- Promotional and Talebound records are already resolved when the catalog loads.
+    local function PassesCachedRecordFilters(recordID)
+        return PassesSupplementalFilters(addon:GetRecord(recordID))
+    end
+
     if addon.Filters.showPromoOnly and addon.PromotionalDecorIds and searchText == ""
-       and addon.Filters:AreAdvancedFiltersAtDefault() then
+       and CanSupplement() then
         candidates = MergeCandidates(candidates, addon.PromotionalDecorIds, PassesCachedRecordFilters, true)
     end
 
@@ -701,61 +746,79 @@ function Grid:SetData(recordIDs)
     if searchText == "" and talebound then
         for _, source in ipairs(talebound) do
             if addon.Filters:IsCurrencyFilterSelected(source.currencyName)
-               and addon.Filters:AreAdvancedFiltersAtDefault() then
+               and CanSupplement() then
                 candidates = MergeCandidates(candidates, source.decorIds, PassesCachedRecordFilters)
             end
         end
     end
 
-    if addon.Filters:HasActiveAddedPatchFilter() and searchText == ""
-       and addon.Filters:AreAdvancedFiltersAtDefault(true) then
-        if addon.Filters:HasSelectedAddedPatch() and addon.DecorAddedPatchByRecordID then
+    if patchFilter and searchText == "" and CanSupplement(true) then
+        if hasSelectedPatch and addon.DecorAddedPatchByRecordID then
             candidates = MergeCandidates(candidates, addon.DecorAddedPatchByRecordID, function(patchId, patch)
-                if not addon.Filters:IsAddedPatchSelected(patch) then return false end
-                local record = addon:ResolveRecord(patchId)
-                return record and addon.Filters:PassesSearcherFilters(record)
+                return patchFilter[patch] ~= false and PassesSupplementalFilters(addon:ResolveRecord(patchId))
             end, true)
         end
-        if addon.Filters:IsNoAddedPatchSelected() then
+        if not hasSelectedPatch then
             candidates = MergeCandidates(candidates, addon:GetAllRecordIDs(), function(recordID)
                 local record = addon:GetRecord(recordID)
                 return record and (not record.addedPatch or record.addedPatch == "")
-                    and addon.Filters:PassesSearcherFilters(record)
+                    and PassesSupplementalFilters(record)
             end)
         end
     end
+    local candidateCountChanged = self.candidateCount ~= #candidates
     self.candidateCount = #candidates
 
     -- Apply post-search filters and build element data
     local sortType = addon:GetSortType()
     local needsSort = sortType >= CONSTS.CUSTOM_SORT_THRESHOLD or sortType == CONSTS.SORT_NATIVE_ALPHA
+    local currencyFilter = #candidates > 0 and addon.Filters:GetActiveCurrencySelection()
+    local recordPositions = (addon.Filters.showPlacedOnly or IsQuantitySort(sortType)) and {} or nil
 
     local filteredIDs, elements
 
-    if needsSort then
-        -- Sort active: filter first, sort, then wrap (sort needs raw ID array)
-        filteredIDs = self:ApplyPostSearchFilters(candidates)
-        filteredIDs = self:ApplyClientSideSort(filteredIDs, sortType)
-        elements = {}
-        for _, recordID in ipairs(filteredIDs) do
-            elements[#elements + 1] = { recordID = recordID }
+    if needsSort or preserveView then
+        -- Compare the ordered IDs before collecting record tables for a live refresh.
+        filteredIDs = self:ApplyPostSearchFilters(candidates, currencyFilter, patchFilter, hasSelectedPatch, recordPositions)
+        if needsSort then
+            self:ApplyClientSideSort(filteredIDs, sortType, preserveView and self.currentRecordIDs)
         end
     else
-        -- No sort: merge filter + wrap into one pass (saves one O(N) iteration)
+        -- Native order: filter and collect record tables in one pass.
         filteredIDs = {}
         elements = {}
         for _, recordID in ipairs(candidates) do
             local record = addon:GetRecord(recordID)
-            if PassesAllPostSearchFilters(recordID, record) then
+            if PassesAllPostSearchFilters(recordID, record, currencyFilter, patchFilter, hasSelectedPatch, recordPositions) then
                 filteredIDs[#filteredIDs + 1] = recordID
-                elements[#elements + 1] = { recordID = recordID }
+                elements[#elements + 1] = record
             end
         end
     end
 
+    if recordPositions then
+        for index, recordID in ipairs(filteredIDs) do
+            recordPositions[recordID] = index
+        end
+    end
+    self.recordPositions = recordPositions
+    if preserveView and HasSameOrder(self.currentRecordIDs, filteredIDs) then
+        if candidateCountChanged then self:UpdateResultCount() end
+        return false
+    end
+
+    if not elements then
+        elements = {}
+        for _, recordID in ipairs(filteredIDs) do
+            elements[#elements + 1] = addon:GetRecord(recordID)
+        end
+    end
+
+    local scrollOffset = preserveView and self.scrollBox:GetDerivedScrollOffset()
     self.currentRecordIDs = filteredIDs
 
-    -- Reuse DataProvider: Flush existing data and insert new elements
+    -- Flush releases visible tiles before insertion, so the reused record tables still get
+    -- fresh initializers for display, ownership, badges and selection.
     self.dataProvider:Flush()
     if #elements > 0 then
         self.dataProvider:InsertTable(elements)
@@ -765,14 +828,22 @@ function Grid:SetData(recordIDs)
     self:UpdateResultCount()
     self:UpdateEmptyState()
 
+    if scrollOffset and scrollOffset > 0 then
+        self.scrollBox:ScrollToOffset(scrollOffset, ScrollBoxConstants.NoScrollInterpolation)
+    end
+    if preserveView and self.selectedRecordID and not tContains(filteredIDs, self.selectedRecordID) then
+        self:ClearSelection()
+    end
+
     addon:Debug("Grid populated with " .. #filteredIDs .. " items (from " .. #candidates .. " candidates)")
+    return true
 end
 
-function Grid:ReapplyFilters()
+function Grid:ReapplyFilters(preserveView)
     -- Runs on an empty list too: the Promo-only augmentation must work even when the
     -- searcher hasn't delivered results yet (e.g., SavedVar-restored filter toggles
     -- before first load).
-    self:SetData(self.unfilteredRecordIDs or {})
+    return self:SetData(self.unfilteredRecordIDs or {}, preserveView, self.displayedSearchText)
 end
 
 function Grid:SelectRecord(recordID)
@@ -811,21 +882,9 @@ end
 
 function Grid:Refresh()
     if self.scrollBox and self.view then
-        self.scrollBox:FullUpdate(ScrollBoxConstants.UpdateImmediately)
+        -- Layout alone leaves the existing frames bound to their old presentation.
+        self.scrollBox:ReinitializeFrames()
     end
-end
-
--- Debounced refresh to coalesce rapid successive storage events
-Grid.refreshDebounceTimer = nil
-
-function Grid:DebouncedRefresh()
-    if self.refreshDebounceTimer then return end
-
-    self.refreshDebounceTimer = C_Timer.NewTimer(0.05, function()
-        self.refreshDebounceTimer = nil
-        addon:CountDebug("rebuild", "Grid")
-        self:Refresh()
-    end)
 end
 
 function Grid:Show()
@@ -851,10 +910,6 @@ function Grid:CancelTimers()
         self.tileSizeSlider.debounceTimer:Cancel()
         self.tileSizeSlider.debounceTimer = nil
     end
-    if self.refreshDebounceTimer then
-        self.refreshDebounceTimer:Cancel()
-        self.refreshDebounceTimer = nil
-    end
     if self.resizeTimer then
         self.resizeTimer:Cancel()
         self.resizeTimer = nil
@@ -869,10 +924,6 @@ addon:RegisterInternalEvent("DATA_LOADED", function(recordCount)
         RunDecorSearch("DATA_LOADED")
     end
 end)
-
-local function GetSearchText()
-    return addon:NormalizeSearchText(addon.SearchBox and addon.SearchBox:GetText() or "")
-end
 
 -- Supplement native searcher results with client-side text search matches.
 -- MergeCandidates preserves the native head order and only appends unseen client
@@ -914,20 +965,39 @@ end
 -- matches can be added without running the search again.
 local shownSearch = nil
 
-addon:RegisterInternalEvent("SEARCH_RESULTS_UPDATED", function(recordIDs)
-    -- Skip grid updates when MainFrame is hidden (defer until reopened)
+addon:RegisterInternalEvent("DATA_LOAD_STARTED", function()
+    shownSearch = nil
+    if Grid.dataProvider and #Grid.currentRecordIDs > 0 then
+        Grid.dataProvider:Flush()
+    end
+    Grid.currentRecordIDs = {}
+    Grid.unfilteredRecordIDs = {}
+    Grid.displayedSearchText = nil
+    Grid.recordPositions = nil
+end)
+
+-- A closed window defers the update. Switching back from another tab runs a fresh search.
+local function CanUpdateGrid()
     if not addon.MainFrame or not addon.MainFrame:IsShown() then
         addon.needsGridRefresh = true
-        return
+        return false
     end
-    if not addon.Tabs or addon.Tabs:GetCurrentTab() ~= "DECOR" then return end
+    return addon.Tabs and addon.Tabs:GetCurrentTab() == "DECOR"
+end
+
+addon:RegisterInternalEvent("SEARCH_RESULTS_UPDATED", function(recordIDs, preserveView)
+    if not CanUpdateGrid() then return end
     addon.needsGridRefresh = false
 
-    Grid:ClearSelection()
-
-    local searchText = GetSearchText()
-    shownSearch = { recordIDs = recordIDs, text = searchText, generation = addon.searcherGeneration }
-    Grid:SetData(AddClientMatches(recordIDs, searchText) or recordIDs)
+    local searchText = GetAppliedSearchText()
+    preserveView = preserveView and Grid.displayedSearchText == searchText
+    if not preserveView then Grid:ClearSelection() end
+    shownSearch = { recordIDs = recordIDs, generation = addon.searcherGeneration }
+    local changed = Grid:SetData(AddClientMatches(recordIDs, searchText) or recordIDs, preserveView, searchText)
+    if changed == false then
+        -- The same IDs can now have different counters or replacement fallback records.
+        Grid:Refresh()
+    end
 end)
 
 local function HasSameRecords(listA, listB)
@@ -947,22 +1017,17 @@ local function AddLateNameMatches()
     if not shownSearch then return end
     if not addon.Tabs or addon.Tabs:GetCurrentTab() ~= "DECOR" then return end
     -- A newer search or a reload brings its own results
-    if addon:IsSearchPending() or shownSearch.text ~= GetSearchText()
+    local searchText = Grid.displayedSearchText
+    if not searchText or addon.needsGridRefresh or addon:IsSearchPending()
+        or searchText ~= GetDraftText()
         or shownSearch.generation ~= addon.searcherGeneration then
         return
     end
     -- nil when no client-side matching applies: nothing to add
-    local recordIDs = AddClientMatches(shownSearch.recordIDs, shownSearch.text)
+    local recordIDs = AddClientMatches(shownSearch.recordIDs, searchText)
     if not recordIDs or HasSameRecords(recordIDs, Grid.unfilteredRecordIDs) then return end
 
-    local scrollOffset = Grid.scrollBox and Grid.scrollBox:GetDerivedScrollOffset() or 0
-    Grid:SetData(recordIDs)
-    if scrollOffset > 0 then
-        Grid.scrollBox:ScrollToOffset(scrollOffset, ScrollBoxConstants.NoScrollInterpolation)
-    end
-    if Grid.selectedRecordID and not tContains(Grid.currentRecordIDs, Grid.selectedRecordID) then
-        Grid:ClearSelection()
-    end
+    Grid:SetData(recordIDs, true, searchText)
 end
 
 addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function(namesChanged)
@@ -991,8 +1056,10 @@ addon:RegisterInternalEvent("FILTER_CHANGED", function()
     end
 end)
 
-addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
+addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function(_, reason)
     if addon.Tabs and addon.Tabs:GetCurrentTab() == "DECOR" then
+        -- Reset All emits FILTER_CHANGED after updating global visibility.
+        if reason == "reset-hide-shop-items" then return end
         Grid:ClearSelection()
         Grid:ReapplyFilters()
     else
@@ -1000,33 +1067,59 @@ addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
     end
 end)
 
--- Refresh grid when a record's ownership data changes
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged, updateKind)
+addon:RegisterInternalEvent("TRACKING_CHANGED", function(recordID, _, eligibilityChanged)
+    -- The login scan reports all changes together. A manual toggle alone leaves eligibility intact.
+    if recordID and not eligibilityChanged then return end
+    if addon.Filters.trackableState == "all" or not addon.Tabs or addon.Tabs:GetCurrentTab() ~= "DECOR" then
+        return
+    end
     if not addon.MainFrame or not addon.MainFrame:IsShown() then
         addon.needsGridRefresh = true
         return
     end
-    if not addon.Tabs or addon.Tabs:GetCurrentTab() ~= "DECOR" then return end
+    Grid:ReapplyFilters(true)
+end)
 
-    if updateKind == "targeted" then
-        if collectionStateChanged then
-            -- RunSearchNow already fires SEARCH_RESULTS_UPDATED → Grid:SetData
-            return
+local function NeedsOwnershipReapply(recordID, record)
+    -- A number is the visible rank, false means only placement hid it, and nil is out of scope.
+    local position = Grid.recordPositions and Grid.recordPositions[recordID]
+    if position == nil then return false end
+    if addon.Filters.showPlacedOnly then
+        local wasShown = position ~= false
+        local isPlaced = addon.Filters:PassesPlacedFilter(record) and true or false
+        if wasShown ~= isPlaced then
+            return true
         end
-        -- Quantity-only change: update just the matching tile
-        if Grid.scrollBox and Grid.view and recordID then
-            Grid.scrollBox:ForEachFrame(function(tile)
-                if not tile.recordID then return end
-                if tile.recordID == recordID then
-                    local record = addon:GetRecord(recordID)
-                    if record then
-                        UpdateTileOwnershipDisplay(tile, record)
-                    end
-                end
-            end)
-        end
-    else
-        Grid:DebouncedRefresh()
+    end
+    local sortType = addon:GetSortType()
+    if not position or not IsQuantitySort(sortType) then return false end
+
+    -- One targeted update can only move its own row. Equal values can stay put.
+    local fieldName = CLIENT_SORT_FIELDS[sortType]
+    local value = record[fieldName] or 0
+    local recordIDs = Grid.currentRecordIDs
+    local previousID, nextID = recordIDs[position - 1], recordIDs[position + 1]
+    return (previousID and value > GetSortFieldValue(previousID, fieldName))
+        or (nextID and value < GetSortFieldValue(nextID, fieldName))
+end
+
+-- Refresh grid when a record's ownership data changes
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged, updateKind)
+    if not CanUpdateGrid() then return end
+
+    -- Bulk and collection changes refresh once through SEARCH_RESULTS_UPDATED.
+    if updateKind ~= "targeted" or collectionStateChanged then return end
+    local record = recordID and addon:GetRecord(recordID)
+    if not record then return end
+    if NeedsOwnershipReapply(recordID, record) and Grid:ReapplyFilters(true) then return end
+
+    -- Unchanged order and membership only need the matching tile's counters.
+    if Grid.scrollBox and Grid.view then
+        Grid.scrollBox:ForEachFrame(function(tile)
+            if tile.recordID == recordID then
+                addon:UpdateTileOwnershipDisplay(tile, record)
+            end
+        end)
     end
 end)
 

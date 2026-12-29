@@ -490,11 +490,7 @@ function WishlistFrame:ResetTile(tile)
         tile.modelScene:Hide()
     end
     if tile.placed then tile.placed:Hide() end
-    if tile.quantity then
-        tile.quantity:ClearAllPoints()
-        tile.quantity:SetPoint("BOTTOMRIGHT", -4, 3)
-        tile.quantity:Hide()
-    end
+    if tile.quantity then tile.quantity:Hide() end
     if tile.wishlistStar then tile.wishlistStar:Hide() end
     if tile.promoBadge then tile.promoBadge:Hide() end
     addon:ResetTileIconZoom(tile)
@@ -514,19 +510,7 @@ function WishlistFrame:BindTile(tile, recordID)
     tile.recordID = recordID
 
     addon:SetupTileDisplay(tile, record, CAMERA_DISCARD)
-
-    local showIndicators = addon.db and addon.db.settings.showCollectedIndicator
-    if showIndicators and record and record.numPlaced and record.numPlaced > 0 then
-        tile.placed:SetText(record.numPlaced)
-        tile.placed:Show()
-        tile.quantity:ClearAllPoints()
-        tile.quantity:SetPoint("RIGHT", tile.placed, "LEFT", -5, 0)
-    end
-
-    if showIndicators and record and record.totalOwned and record.totalOwned > 0 then
-        tile.quantity:SetText(record.totalOwned)
-        tile.quantity:Show()
-    end
+    addon:UpdateTileOwnershipDisplay(tile, record)
 
     if tile.wishlistStar then tile.wishlistStar:Show() end
     if tile.promoBadge then tile.promoBadge:SetShown(addon:IsPromoDecor(recordID)) end
@@ -810,6 +794,7 @@ function WishlistFrame:UpdateActionButtons(record)
 
     local canTrack = record and record.isTrackable
     addon:ApplyTrackButtonState(self.trackButton, canTrack, canTrack and addon:IsRecordTracked(record.recordID), false)
+    self.sellerNotice:UpdateState(record and record.recordID, canTrack)
 
     self.linkButton:SetEnabled(record ~= nil)
 end
@@ -909,6 +894,11 @@ function WishlistFrame:BuildWishlistElements(recordIDs)
     return elements
 end
 
+local function MatchesWishlistView(recordID, record, searchText)
+    return record and addon:ShouldDisplayDecor(recordID, record)
+        and (not searchText or record.name and strfind(addon:NormalizeSearchText(record.name), searchText, 1, true) ~= nil)
+end
+
 function WishlistFrame:RefreshData()
     if not self.scrollBox or not self.dataProvider then return end
 
@@ -917,15 +907,8 @@ function WishlistFrame:RefreshData()
     local recordIDs = {}
     if addon.db and addon.db.wishlist then
         for recordID, isWishlisted in pairs(addon.db.wishlist) do
-            local record = addon:ResolveRecord(recordID)
-            if isWishlisted and record and addon:ShouldDisplayDecor(recordID, record) then
-                local matchesSearch = true
-                if self.searchText then
-                    matchesSearch = record.name and strfind(addon:NormalizeSearchText(record.name), self.searchText, 1, true) ~= nil
-                end
-                if matchesSearch then
-                    table.insert(recordIDs, recordID)
-                end
+            if isWishlisted and MatchesWishlistView(recordID, addon:ResolveRecord(recordID), self.searchText) then
+                table.insert(recordIDs, recordID)
             end
         end
     end
@@ -1040,7 +1023,7 @@ function WishlistFrame:RecalculateDetailsHeight()
     end
 
     -- Actions row
-    height = height + AB.HEIGHT + 4 + DETAILS_PADDING
+    height = height + AB.HEIGHT + 4 + self.sellerNotice:FitHeight() + DETAILS_PADDING
 
     self.detailsArea:SetHeight(math.max(DETAILS_MIN_HEIGHT, height))
 end
@@ -1188,6 +1171,7 @@ function WishlistFrame:ClearPreview()
     -- Reset action buttons to disabled state
     self:UpdateWishlistButton()
     addon:ApplyTrackButtonState(self.trackButton, false, false, false)
+    self.sellerNotice:UpdateState(nil)
     self.linkButton:SetEnabled(false)
 
     -- Clear model
@@ -1307,7 +1291,7 @@ end
 -- Helper: Refresh action buttons for current preview item
 local function RefreshCurrentActionButtons()
     if not WishlistFrame:IsShown() or not WishlistFrame.currentRecordID then return end
-    local record = addon:GetRecord(WishlistFrame.currentRecordID)
+    local record = addon:ResolveRecord(WishlistFrame.currentRecordID)
     if record then
         WishlistFrame:UpdateActionButtons(record)
     end
@@ -1358,30 +1342,54 @@ addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
 end)
 
 -- Refresh when record ownership changes
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID)
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged)
     if not WishlistFrame:IsShown() then return end
 
-    -- Group headers cache owned counts in element data, so grouped mode needs a rebuild.
     local db = GetWishlistDB()
-    if db and db.groupBySource == true then
-        WishlistFrame:RefreshData()
-    elseif WishlistFrame.scrollBox and WishlistFrame.view then
-        WishlistFrame.scrollBox:FullUpdate(ScrollBoxConstants.UpdateImmediately)
+    local grouped = db and db.groupBySource == true
+    local scrollBox = WishlistFrame.scrollBox
+    if recordID == nil then
+        if grouped then
+            WishlistFrame:RefreshData()
+        elseif scrollBox and WishlistFrame.view then
+            scrollBox:ReinitializeFrames()
+        end
+        local currentID = WishlistFrame.currentRecordID
+        local record = currentID and addon:ResolveRecord(currentID)
+        if record then WishlistFrame:UpdateOwnershipDetails(record) end
+        return
     end
 
-    -- Only update preview details if this record matches (or bulk refresh)
-    if WishlistFrame.currentRecordID then
-        if recordID ~= nil and recordID ~= WishlistFrame.currentRecordID then return end
-        local record = addon:ResolveRecord(WishlistFrame.currentRecordID)
-        if record then
-            WishlistFrame:UpdateOwnershipDetails(record)
+    local wishlist = addon.db and addon.db.wishlist
+    local isWishlisted = wishlist and wishlist[recordID]
+    if not isWishlisted and recordID ~= WishlistFrame.currentRecordID then return end
+
+    local record = addon:ResolveRecord(recordID)
+    if isWishlisted then
+        -- Group headers store owned counts, so rebuild only when one can change.
+        if grouped and collectionStateChanged ~= false and MatchesWishlistView(recordID, record, WishlistFrame.searchText) then
+            WishlistFrame:RefreshData()
+        elseif scrollBox and WishlistFrame.view then
+            scrollBox:ForEachFrame(function(row, elementData)
+                if elementData.kind ~= "row" then return end
+                for _, tile in ipairs(row.tiles) do
+                    if tile.recordID == recordID then
+                        addon:UpdateTileOwnershipDisplay(tile, record)
+                        return true
+                    end
+                end
+            end)
         end
+    end
+
+    if record and recordID == WishlistFrame.currentRecordID then
+        WishlistFrame:UpdateOwnershipDetails(record)
     end
 end)
 
--- Update track button when tracking state changes externally
+-- Update track button when tracking state changes externally (no recordID: any item)
 addon:RegisterInternalEvent("TRACKING_CHANGED", function(recordID)
-    if WishlistFrame.currentRecordID == recordID then
+    if recordID == nil or WishlistFrame.currentRecordID == recordID then
         RefreshCurrentActionButtons()
     end
 end)

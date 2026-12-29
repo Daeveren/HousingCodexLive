@@ -2,6 +2,23 @@
 
 All notable changes to Housing Codex.
 
+**4.2.1** (2026-12-29)
+
+**Changed**
+- Added a way to choose which vendor to set a waypoint to (right-click an item, then Set Waypoint), useful in the other faction's neighborhood where Blizzard's tracking may pick the wrong one
+- Improved item tracking in the Vendors tab
+- Vendors in the preview now show faction icons
+- Updated neighborhood decor vendor data
+- Improved performance of the Decor tab, filters, Wishlist and world map
+- Codebase improvements in order to make the addon run smoother
+
+**Fixed**
+- Vendors found in two cities or neighborhoods now show both places in the preview
+- Waypoints in the Renown tab right-click menu now show the correct zone name
+- Sorting by Qty Owned or Qty Placed now updates when you buy or place decor
+- Decor tab now keeps its scroll position and selection when your decor counts change
+- Details pane display improvements
+
 **4.2.0** (2026-12-27)
 
 **Added**

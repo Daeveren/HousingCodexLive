@@ -6,6 +6,8 @@
 local _, addon = ...
 local L = addon.L
 
+local FACTION_ICON_SIZE = 14
+
 local ZONE_TO_EXPANSION = addon.ZONE_TO_EXPANSION
 
 -- Shared expansion order; module-specific unknowns fall back to 0 at usage sites
@@ -190,6 +192,7 @@ addon.vendorExpansionProgressCache = {}
 addon.vendorZoneProgressCache = {}
 addon.vendorUniqueProgressCache = nil
 addon.vendorZoneToMapId = {}  -- zoneName -> uiMapId (for localized zone name lookup)
+local vendorCurrencyKeys
 
 local function FormatVendorSourceText(vendorName)
     if not vendorName or vendorName == "" then return nil end
@@ -234,7 +237,7 @@ local function BuildVendorDecorDetails(vendorData, zoneName, decorId)
         currencyName = currencyName,
         costComponents = costComponents,
         isFriendlyToBothFactions = IsVendorFriendlyToBothFactions(vendorData.npcId),
-        isPromotional = promoSet and promoSet[decorId] == true,
+        isPromotional = promoSet ~= nil and promoSet[decorId] == true,
         hasItemCost = hasItemCost,
     }
 end
@@ -260,7 +263,13 @@ local function IsBetterVendorDecorDetails(candidate, current)
         return candidate.hasItemCost
     end
 
-    return (candidate.nameKey or candidate.vendorName or "") < (current.nameKey or current.vendorName or "")
+    local candidateName = candidate.nameKey or candidate.vendorName or ""
+    local currentName = current.nameKey or current.vendorName or ""
+    if candidateName ~= currentName then
+        return candidateName < currentName
+    end
+
+    return (candidate.zoneName or "") < (current.zoneName or "")
 end
 
 local function IsBetterVendorSource(candidateVendor, currentVendor, decorId)
@@ -274,8 +283,8 @@ local function IsBetterVendorSource(candidateVendor, currentVendor, decorId)
 
     local candidateSet = GetVendorPromoSet(candidateVendor)
     local currentSet = GetVendorPromoSet(currentVendor)
-    local candidatePromo = candidateSet and candidateSet[decorId] == true
-    local currentPromo = currentSet and currentSet[decorId] == true
+    local candidatePromo = candidateSet ~= nil and candidateSet[decorId] == true
+    local currentPromo = currentSet ~= nil and currentSet[decorId] == true
     if candidatePromo ~= currentPromo then
         return not candidatePromo
     end
@@ -333,6 +342,7 @@ local function LocalizeVendorDecorDetails(details)
             or details.vendorName
             or addon.L["VENDOR_UNKNOWN"],
         zoneName = details.zoneName and addon:GetLocalizedZoneName(details.zoneName) or nil,
+        listedZone = details.zoneName,  -- as VendorData spells it, for location lookups
         cost = details.cost,
         currencyName = details.currencyName,
         costComponents = details.costComponents,
@@ -353,22 +363,23 @@ function addon:GetDefaultVendorDecorDetails(decorId)
     return LocalizeVendorDecorDetails(BuildVendorDecorDetails(vendorData, zoneName, decorId))
 end
 
+-- One entry per seller and zone: a seller who stands in two cities is listed once for each
 function addon:GetAllVendorDecorDetails(decorId)
     if not decorId then return {} end
     if not self.vendorIndexBuilt then
         self:BuildVendorIndex()
     end
 
-    local detailByNPC = {}
+    local detailByRow = {}
     for _, expansionData in pairs(self.vendorHierarchy) do
         for zoneName, vendors in pairs(expansionData.zones or {}) do
             for _, vendorData in ipairs(vendors) do
                 for _, candidateDecorId in ipairs(vendorData.decorIds or {}) do
                     if candidateDecorId == decorId then
                         local details = BuildVendorDecorDetails(vendorData, zoneName, decorId)
-                        local current = detailByNPC[vendorData.npcId]
-                        if IsBetterVendorDecorDetails(details, current) then
-                            detailByNPC[vendorData.npcId] = details
+                        local rowKey = vendorData.npcId .. ":" .. zoneName
+                        if IsBetterVendorDecorDetails(details, detailByRow[rowKey]) then
+                            detailByRow[rowKey] = details
                         end
                         break
                     end
@@ -378,7 +389,7 @@ function addon:GetAllVendorDecorDetails(decorId)
     end
 
     local details = {}
-    for _, vendorDetails in pairs(detailByNPC) do
+    for _, vendorDetails in pairs(detailByRow) do
         details[#details + 1] = vendorDetails
     end
     local nameKeys = self:GetNameSortKeys(details, function(vendorDetails)
@@ -591,6 +602,11 @@ function addon:BuildVendorIndex()
 
     local startTime = debugprofilestop()
 
+    -- Shop classification can build this index before DATA_LOADED.
+    if not self.vendorZoneCache[DREAMSURGE_VENDOR_NPC_ID] then
+        UpdateDreamsurgeZone()
+    end
+
     wipe(self.vendorIndex)
     wipe(self.vendorHierarchy)
     wipe(self.vendorZoneCache)
@@ -600,6 +616,7 @@ function addon:BuildVendorIndex()
     wipe(self.vendorZoneToMapId)
     self.vendorMapVendorsByMapID = nil
     self:InvalidateVendorPinCache()
+    vendorCurrencyKeys = nil
     if self.Filters then
         self.Filters.currencyLookupBuilt = false
         self.Filters.decorCurrencyKeys = nil
@@ -703,6 +720,7 @@ function addon:BuildVendorIndex()
     end
 
     self:BuildVendorSourceLookup()
+    self:BuildBothFactionsLookup()
 
     if self.NPCLocationData then
         -- Single-location vendors first: a two-city vendor's first location may be
@@ -789,6 +807,27 @@ end
 function addon:GetVendorsForZone(expansionKey, zoneName)
     local expData = self.vendorHierarchy[expansionKey]
     return expData and expData.zones[zoneName] or {}
+end
+
+function addon:GetVendorCurrencyKeys()
+    if self.dataLoaded and not self.vendorIndexBuilt then self:BuildVendorIndex() end
+    if not self.vendorIndexBuilt then return nil end
+    if vendorCurrencyKeys then return vendorCurrencyKeys end
+
+    local keys = {}
+    for _, expansionData in pairs(self.vendorHierarchy) do
+        for _, vendors in pairs(expansionData.zones) do
+            for _, vendorData in ipairs(vendors) do
+                for _, decorId in ipairs(vendorData.decorIds or {}) do
+                    self:AddVendorDecorCurrencyKeys(vendorData, decorId, keys)
+                end
+            end
+        end
+    end
+    vendorCurrencyKeys = keys
+    -- Prefetch for the first menu open. Resolving each menu label retries any missing name.
+    self:RequestItemCostKeyNames(keys)
+    return keys
 end
 
 function addon:GetVendorZoneCollectionProgress(expansionKey, zoneName)
@@ -980,10 +1019,88 @@ function addon:GetVendorFaction(npcId, zoneName)
     return locData and locData.faction
 end
 
+-- Inline icon for "Alliance" or "Horde", nil for anything else
+function addon:GetFactionIconMarkup(faction)
+    local atlas = faction and self.CONSTANTS.FACTION_ICON_ATLAS[faction]
+    return atlas and CreateAtlasMarkup(atlas, FACTION_ICON_SIZE, FACTION_ICON_SIZE) or nil
+end
+
+-- decorId -> true when its sellers stand in both an Alliance and a Horde place. Built once with
+-- the index, because the preview asks on every hover.
+function addon:BuildBothFactionsLookup()
+    local factionByDecor, both = {}, {}
+    for npcId, vendorEntry in pairs(self.vendorIndex) do
+        for _, location in ipairs(self:GetNPCLocations(npcId) or {}) do
+            local faction = location.faction
+            if faction then
+                for _, decorId in ipairs(vendorEntry.decorIds) do
+                    local known = factionByDecor[decorId]
+                    if known and known ~= faction then both[decorId] = true end
+                    factionByDecor[decorId] = faction
+                end
+            end
+        end
+    end
+    self.decorInBothFactions = both
+end
+
+function addon:IsSoldByBothFactions(decorId)
+    if not decorId then return false end
+    if not self.vendorIndexBuilt then
+        self:BuildVendorIndex()
+    end
+    return self.decorInBothFactions ~= nil and self.decorInBothFactions[decorId] == true
+end
+
+-- The places of every seller of an item (see GetSellerPlaces), and whether it has a seller at all
+function addon:GetDecorSellerPlaces(decorId)
+    local sellers = {}
+    for _, details in ipairs(self:GetAllVendorDecorDetails(decorId)) do
+        sellers[#sellers + 1] = { npcId = details.npcId, name = details.vendorName, listedZone = details.listedZone }
+    end
+    return self:GetSellerPlaces(sellers), #sellers > 0
+end
+
+-- Every place a menu can set a waypoint to: a list of { npcId, name, zoneName, location }.
+-- sellers: a list of { npcId, name, listedZone }, the zone as the generated data spells it.
+-- A seller with several places gets one entry each, named after the map it is on, so the zone
+-- shown is always the one the waypoint goes to. The place in listedZone comes first.
+function addon:GetSellerPlaces(sellers)
+    local places, seen = {}, {}
+
+    local function AddPlace(seller, location, zoneName)
+        local key = seller.npcId .. ":" .. (zoneName or location.uiMapId)
+        if seen[key] then return end
+        seen[key] = true
+        places[#places + 1] = {
+            npcId = seller.npcId,
+            name = seller.name or L["VENDOR_FALLBACK_NAME"],
+            zoneName = zoneName or L["VENDORS_UNKNOWN_ZONE"],
+            location = location,
+        }
+    end
+
+    local function AddPlaceByMap(seller, location)
+        local mapInfo = location.uiMapId and C_Map.GetMapInfo(location.uiMapId)
+        AddPlace(seller, location, mapInfo and mapInfo.name)
+    end
+
+    for _, seller in ipairs(sellers) do
+        local locations = self:GetNPCLocations(seller.npcId)
+        if locations and #locations == 1 then
+            AddPlace(seller, locations[1], self:GetLocalizedZoneName(seller.listedZone))
+        elseif locations then
+            AddPlaceByMap(seller, self:GetNPCLocationForZone(seller.npcId, seller.listedZone))
+            for _, location in ipairs(locations) do
+                AddPlaceByMap(seller, location)
+            end
+        end
+    end
+
+    return places
+end
+
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(_, _, updateKind)
-    wipe(addon.vendorExpansionProgressCache)
-    wipe(addon.vendorZoneProgressCache)
-    addon.vendorUniqueProgressCache = nil
     -- A storage refresh lets lookups that found nothing try again.
     if updateKind == "bulk" then ResolvePromoRecords() end
 end)
@@ -997,7 +1114,7 @@ end
 -- Eagerly build vendor index at data load so tooltip overlay and map pins
 -- have data immediately (instead of waiting for UI to trigger lazy build)
 addon:RegisterInternalEvent("DATA_LOADED", function()
-    local moved = UpdateDreamsurgeZone()
+    local moved = addon.vendorZoneCache[DREAMSURGE_VENDOR_NPC_ID] and UpdateDreamsurgeZone()
     if moved then addon.vendorIndexBuilt = false end
     if not addon.vendorIndexBuilt then
         addon:BuildVendorIndex()

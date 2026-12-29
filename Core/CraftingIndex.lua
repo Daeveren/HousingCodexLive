@@ -131,10 +131,6 @@ function addon:GetCraftingProgress(professionName)
     return owned, total
 end
 
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
-    wipe(addon.craftingProgressCache)
-end)
-
 -- Eagerly resolve crafting-only decorIds at data load so hidden-catalog items
 -- (e.g. HiddenInCatalog-flagged recipes) land in fallbackRecords before the
 -- main search word index is first built.

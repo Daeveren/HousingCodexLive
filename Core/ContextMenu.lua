@@ -30,9 +30,55 @@ StaticPopupDialogs["HOUSINGCODEX_HIDE_DECOR_CONFIRM"] = {
 -- Shared Helpers
 --------------------------------------------------------------------------------
 
--- Add decor-specific menu options (wishlist, tracking, link to chat)
-local function AddDecorOptions(rootDescription, record, recordID)
-    if not record then return end
+-- One entry per place, with its faction's icon; returns false when there is none
+local function AddSellerWaypoints(menuDescription, places)
+    for _, place in ipairs(places) do
+        local label = string.format(L["RENOWN_WAYPOINT_VENDOR"], place.name, place.zoneName)
+        local icon = addon:GetFactionIconMarkup(place.location.faction)
+        menuDescription:CreateButton(icon and (icon .. " " .. label) or label, function()
+            addon.VendorsTab:SetWaypoint(place.npcId, place.name, nil, false, place.location)
+        end)
+    end
+    return #places > 0
+end
+
+-- Track lets the game pick the seller, and it can pick the other neighborhood's while one is
+-- nearby. The submenu offers each seller of the item instead.
+local function AddDecorSellerWaypoints(rootDescription, recordID)
+    local places, hasSeller = addon:GetDecorSellerPlaces(recordID)
+    if not hasSeller then return end
+
+    local submenu = rootDescription:CreateButton(L["VENDOR_SET_WAYPOINT"])
+    if not AddSellerWaypoints(submenu, places) then
+        submenu:SetEnabled(false)
+    end
+end
+
+-- seller: { npcId, zoneName } of the clicked Vendors-tab row. There Track marks that very seller,
+-- like Shift-click; everywhere else it is the game's own tracking.
+local function AddTrackOption(rootDescription, record, recordID, seller)
+    local isTracked, toggle
+    if seller then
+        local vendorsTab = addon.VendorsTab
+        if not vendorsTab:CanVendorTrackDecor(seller.npcId, seller.zoneName) then return end
+        isTracked = vendorsTab:IsVendorDecorTracked(seller.npcId, recordID, seller.zoneName)
+        toggle = function() vendorsTab:ToggleVendorDecorTracking(seller.npcId, recordID, seller.zoneName) end
+    else
+        if not record or not record.isTrackable then return end
+        isTracked = addon:IsRecordTracked(recordID)
+        toggle = function() addon:ToggleTracking(recordID) end
+    end
+    rootDescription:CreateButton(isTracked and L["ACTION_UNTRACK"] or L["ACTION_TRACK"], toggle)
+end
+
+-- Add decor-specific menu options (wishlist, tracking, seller waypoints, link to chat)
+local function AddDecorOptions(rootDescription, record, recordID, seller)
+    if not record then
+        -- An item the catalog doesn't know can still have a known seller
+        AddTrackOption(rootDescription, record, recordID, seller)
+        AddDecorSellerWaypoints(rootDescription, recordID)
+        return
+    end
 
     -- Wishlist toggle
     local isWishlisted = addon:IsWishlisted(recordID)
@@ -53,14 +99,8 @@ local function AddDecorOptions(rootDescription, record, recordID)
         StaticPopup_Show("HOUSINGCODEX_HIDE_DECOR_CONFIRM", string.format(L["HIDDEN_ITEMS_HIDE_CONFIRM"], name), nil, { recordID = recordID })
     end)
 
-    -- Track toggle (only if trackable)
-    if record.isTrackable then
-        local isTracked = addon:IsRecordTracked(recordID)
-        local trackText = isTracked and L["ACTION_UNTRACK"] or L["ACTION_TRACK"]
-        rootDescription:CreateButton(trackText, function()
-            addon:ToggleTracking(recordID)
-        end)
-    end
+    AddTrackOption(rootDescription, record, recordID, seller)
+    AddDecorSellerWaypoints(rootDescription, recordID)
 
     -- Link to chat (same real-hyperlink path as the Preview/Wishlist Link buttons)
     rootDescription:CreateButton(L["CONTEXT_MENU_LINK_TO_CHAT"], function()
@@ -79,15 +119,24 @@ end
 -- Decor Items (Grid, WishlistFrame)
 --------------------------------------------------------------------------------
 
-function addon.ContextMenu:ShowForDecor(owner, recordID)
+-- seller: only from a Vendors-tab row, see AddTrackOption
+function addon.ContextMenu:ShowForDecor(owner, recordID, seller)
     MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
         rootDescription:SetTag(MENU_TAG)
 
         local record = addon:GetRecord(recordID)
-        if not record then return end
+        AddDecorOptions(rootDescription, record, recordID, seller)
+        if record then
+            AddWowheadOption(rootDescription, owner, addon:CreateWowheadURL(record))
+        end
+    end)
+end
 
-        AddDecorOptions(rootDescription, record, recordID)
-        AddWowheadOption(rootDescription, owner, addon:CreateWowheadURL(record))
+-- The sellers of an item alone, for the Set Waypoint button in the details panes
+function addon.ContextMenu:ShowSellers(owner, recordID)
+    MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
+        rootDescription:SetTag(MENU_TAG)
+        AddSellerWaypoints(rootDescription, (addon:GetDecorSellerPlaces(recordID)))
     end)
 end
 
@@ -135,27 +184,22 @@ function addon.ContextMenu:ShowForRenownFaction(owner, vendors)
     MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
         rootDescription:SetTag(MENU_TAG)
 
-        local hasAny = false
-        for _, vendor in ipairs(vendors) do
-            local locData = addon:GetNPCLocation(vendor.npcId)
-            if locData then
-                hasAny = true
-                local name = addon:GetLocalizedNPCName(vendor.npcId, vendor.name)
-                local zone = addon:GetLocalizedZoneName(vendor.zone) or L["VENDORS_UNKNOWN_ZONE"]
-                local label = string.format(L["RENOWN_WAYPOINT_VENDOR"], name, zone)
-                rootDescription:CreateButton(label, function()
-                    if not addon.Waypoints:Set(locData.uiMapId, locData.x / 100, locData.y / 100, name) then
-                        return
-                    end
-                    addon:Print(string.format(L["VENDOR_WAYPOINT_SET"], name))
-                    if not InCombatLockdown() then
-                        if OpenWorldMap then OpenWorldMap(locData.uiMapId) end
-                    end
-                end)
-            end
+        if not addon.vendorIndexBuilt then
+            addon:BuildVendorIndex()
         end
 
-        if not hasAny then
+        local sellers = {}
+        for _, vendor in ipairs(vendors) do
+            -- The Vendors list names the zone the seller stands in; Renown data can name the city nearby
+            local zoneCache = addon.vendorZoneCache[vendor.npcId]
+            sellers[#sellers + 1] = {
+                npcId = vendor.npcId,
+                name = addon:GetLocalizedNPCName(vendor.npcId, vendor.name),
+                listedZone = zoneCache and zoneCache.zoneName or vendor.zone,
+            }
+        end
+
+        if not AddSellerWaypoints(rootDescription, addon:GetSellerPlaces(sellers)) then
             local disabled = rootDescription:CreateButton(L["VENDOR_NO_LOCATION"])
             disabled:SetEnabled(false)
         end

@@ -1856,9 +1856,6 @@ local function OnInitiativeUpdated(hasChanges)
 end
 
 addon:RegisterInternalEvent("ENDEAVORS_INITIATIVE_UPDATED", OnInitiativeUpdated)
-addon:RegisterInternalEvent("ENDEAVORS_TASK_COMPLETED", function()
-    OnInitiativeUpdated(true)
-end)
 
 --------------------------------------------------------------------------------
 -- Settings Panel Integration: Open config from main settings

@@ -440,6 +440,9 @@ L["VENDORS_ACTION_UNTRACK"] = "Retirer le repère"
 L["VENDORS_ACTION_TRACK_TOOLTIP"] = "Placer un repère à l’emplacement de ce marchand"
 L["VENDORS_ACTION_UNTRACK_TOOLTIP"] = "Retirer le repère du marchand"
 L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"] = "Ce marchand n’a pas d’emplacement valide"
+L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"] = "Choisissez le marchand à rejoindre"
+L["VENDORS_BOTH_FACTIONS"] = "Vendu à la fois en zone de l’Alliance et de la Horde."
+L["VENDORS_TRACK_MAY_MISLEAD"] = "« Suivre » peut mener au mauvais endroit."
 
 -- Vendor cost display
 L["CURRENCY_BOUND_SILVER"] = "Argent entrelacé"

@@ -440,6 +440,9 @@ L["VENDORS_ACTION_UNTRACK"] = "Remove Waypoint"
 L["VENDORS_ACTION_TRACK_TOOLTIP"] = "Set a map waypoint to this vendor's location"
 L["VENDORS_ACTION_UNTRACK_TOOLTIP"] = "Remove the vendor waypoint"
 L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"] = "This vendor has no valid waypoint location"
+L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"] = "Choose which vendor to go to"
+L["VENDORS_BOTH_FACTIONS"] = "Sold in both Alliance and Horde areas."
+L["VENDORS_TRACK_MAY_MISLEAD"] = "Track may lead to the wrong one."
 
 -- Vendor cost display
 L["CURRENCY_BOUND_SILVER"] = "Bound Silver"

@@ -74,11 +74,7 @@ local function GetSelectedVendorDecorDetails(recordID)
     end
 
     if addon.GetDefaultVendorDecorDetails then
-        local vendorDetails = addon:GetDefaultVendorDecorDetails(recordID)
-        if vendorDetails and addon.GetAllVendorDecorDetails then
-            vendorDetails.allVendors = addon:GetAllVendorDecorDetails(recordID)
-        end
-        return vendorDetails
+        return addon:GetDefaultVendorDecorDetails(recordID)
     end
 
     return nil
@@ -371,8 +367,14 @@ local function HasMultipleDefaultVendors(vendorDetails)
         and #vendorDetails.allVendors > 1
 end
 
+-- The seller's name, with the faction icon of the place it is listed under
+local function FormatVendorName(vendorDetails)
+    local icon = addon:GetFactionIconMarkup(addon:GetVendorFaction(vendorDetails.npcId, vendorDetails.listedZone))
+    return icon and (icon .. " " .. vendorDetails.vendorName) or vendorDetails.vendorName
+end
+
 local function FormatCompactVendorSourceLine(vendorDetails)
-    local parts = { vendorDetails.vendorName }
+    local parts = { FormatVendorName(vendorDetails) }
     if vendorDetails.zoneName and vendorDetails.zoneName ~= "" then
         parts[#parts + 1] = vendorDetails.zoneName
     end
@@ -439,7 +441,7 @@ local function FormatSelectedVendorSource(vendorDetails, recordID)
     else
         local vendorLine = FormatSourceLine(
             addon.L["DETAILS_SOURCE_VENDOR"],
-            vendorDetails.vendorName
+            FormatVendorName(vendorDetails)
         )
         if vendorLine then table.insert(lines, vendorLine) end
 
@@ -475,7 +477,7 @@ function Preview:GetSelectionContextKey(recordID)
     local vendorDetails = GetSelectedVendorDecorDetails(recordID)
     if vendorDetails then
         -- The clicked place decides what the waypoint button does
-        local location = addon.VendorsTab.selectedVendorLocation
+        local location = addon.VendorsTab and addon.VendorsTab.selectedVendorLocation
         return "VENDORS:"
             .. tostring(vendorDetails.contextKind or "unknown")
             .. ":"
@@ -485,7 +487,7 @@ function Preview:GetSelectionContextKey(recordID)
             .. ":"
             .. (location and table.concat({ location.uiMapId, location.x, location.y }, ",") or "")
             .. ":"
-            .. tostring(recordID)
+            .. tostring(recordID), vendorDetails
     end
     return "RECORD:" .. tostring(recordID)
 end
@@ -805,7 +807,6 @@ function Preview:CreateWidthPresets()
                 self:UpdateMetadataLayout()
                 -- Reflow details after layout processes the new width
                 C_Timer.After(0, function()
-                    self.sourceContainer:SetHeight(self.detailsSource:GetStringHeight() or 20)
                     self:RecalculateDetailsHeight()
                 end)
             end
@@ -971,7 +972,7 @@ function Preview:UpdateWishlistButton()
     self.wishlistButton:UpdateState(self.currentRecordID)
 end
 
-function Preview:UpdateDetails(record)
+function Preview:UpdateDetails(record, vendorDetails)
     if not record then
         self:ClearDetails()
         self:SetDetailsPanelShown(false)
@@ -1004,7 +1005,11 @@ function Preview:UpdateDetails(record)
 
     -- Source (hyperlink-enabled container handles tooltips automatically).
     -- Vendors tab selections show selected-vendor source/cost here instead of duplicating it in rows.
-    local vendorDetails = GetSelectedVendorDecorDetails(record.recordID)
+    -- A fresh detail refresh resolves the current seller. ShowDecor supplies false when it already found none.
+    if vendorDetails == nil then vendorDetails = GetSelectedVendorDecorDetails(record.recordID) end
+    if vendorDetails and vendorDetails.contextKind == "default" and addon.GetAllVendorDecorDetails then
+        vendorDetails.allVendors = addon:GetAllVendorDecorDetails(record.recordID)
+    end
     local isPromo = addon:IsPromoDecor(record.recordID)
     local useVendorSource = ShouldUseVendorSource(vendorDetails, record, isPromo)
     local selectedVendorSource = useVendorSource and FormatSelectedVendorSource(vendorDetails, record.recordID) or nil
@@ -1105,6 +1110,9 @@ function Preview:ClearDetails()
     if self.linkButton then
         self.linkButton:SetEnabled(false)
     end
+    if self.sellerNotice then
+        self.sellerNotice:UpdateState(nil)
+    end
 
     -- Reset to minimum height
     self.detailsArea:SetHeight(DETAILS_MIN_HEIGHT)
@@ -1126,12 +1134,11 @@ function Preview:RecalculateDetailsHeight()
     end
     height = height + ROW_GAP
 
-    -- Source (FontString)
+    -- Source (FontString); the rows below hang on its container, so an empty one shrinks too
     local sourceText = self.detailsSource:GetText()
-    if sourceText and sourceText ~= "" then
-        height = height + self.detailsSource:GetStringHeight()
-        height = height + ROW_GAP + METADATA_GAP
-    end
+    local sourceHeight = sourceText and sourceText ~= "" and self.detailsSource:GetStringHeight() or 1
+    self.sourceContainer:SetHeight(sourceHeight)
+    height = height + sourceHeight + ROW_GAP + METADATA_GAP
 
     -- Metadata row(s) - layout depends on preview width
     height = height + self.detailsSize:GetStringHeight()
@@ -1145,6 +1152,7 @@ function Preview:RecalculateDetailsHeight()
     -- Actions row (1C.9) - uses shared button height constant
     local AB = addon.CONSTANTS.ACTION_BUTTON
     height = height + AB.HEIGHT + 4  -- Button height + padding
+    height = height + self.sellerNotice:FitHeight()
     height = height + PADDING  -- Bottom padding before divider
 
     -- Apply calculated height (with minimum)
@@ -1217,6 +1225,10 @@ function Preview:UpdateActionButtons(record)
         addon:ApplyTrackButtonState(self.trackButton, canTrack, canTrack and addon:IsRecordTracked(record.recordID), false)
     end
 
+    -- The Vendors tab names one seller, and its button is a waypoint already
+    local onVendorsTab = addon.Tabs and addon.Tabs:IsSelected("VENDORS")
+    self.sellerNotice:UpdateState(not onVendorsTab and recordID or nil, record and record.isTrackable)
+
     -- Link button is always enabled when an item is selected
     self.linkButton:SetEnabled(record ~= nil)
 end
@@ -1284,6 +1296,12 @@ function Preview:GetActor()
 end
 
 function Preview:ShowDecor(recordID)
+    local contextKey, vendorDetails = self:GetSelectionContextKey(recordID)
+    if recordID == self.currentRecordID and contextKey == self.currentContextKey
+        and not self.modelReloadNeeded then
+        return
+    end
+
     if not self.frame then
         self:Create()
     end
@@ -1299,7 +1317,7 @@ function Preview:ShowDecor(recordID)
         -- Item not in catalog (HiddenInCatalog flag) - show name via shared fallback chain
         self.placeholderText:Hide()
         self.currentRecordID = recordID
-        self.currentContextKey = self:GetSelectionContextKey(recordID)
+        self.currentContextKey = contextKey
         self:SetDetailsPanelShown(true)
         self:ClearDetails()
         self:UpdateActionButtons(nil)
@@ -1308,7 +1326,6 @@ function Preview:ShowDecor(recordID)
         local sourceText = addon:WithDropPrice(recordID, addon:GetDropSourceText(recordID))
         if sourceText and sourceText ~= "" then
             self.detailsSource:SetText(sourceText)
-            self.sourceContainer:SetHeight(self.detailsSource:GetStringHeight() or 20)
         end
         local addedPatch = addon.DecorAddedPatchByRecordID and addon.DecorAddedPatchByRecordID[recordID]
         if addedPatch and addedPatch ~= "" then
@@ -1325,10 +1342,13 @@ function Preview:ShowDecor(recordID)
 
     self.placeholderText:Hide()
     self.currentRecordID = recordID
-    self.currentContextKey = self:GetSelectionContextKey(recordID)
+    self.currentContextKey = contextKey
 
     -- Update details panel (1C.6 + 1C.7)
-    self:UpdateDetails(record)
+    if record.recordID ~= recordID then
+        vendorDetails = GetSelectedVendorDecorDetails(record.recordID)
+    end
+    self:UpdateDetails(record, vendorDetails or false)
 
     -- No model asset available - show fallback with icon
     if not record.modelAsset then
@@ -1464,13 +1484,8 @@ addon:RegisterInternalEvent("RECORD_SELECTED", function(recordID)
         return
     end
 
-    -- Update preview content when selection changes (skip if already showing this record)
+    -- ShowDecor skips selections whose record and seller context are already displayed.
     if Preview:IsShown() then
-        local contextKey = Preview:GetSelectionContextKey(recordID)
-        if recordID == Preview.currentRecordID and contextKey == Preview.currentContextKey
-           and not Preview.modelReloadNeeded then
-            return
-        end
         Preview:ShowDecor(recordID)
     end
 end)
@@ -1485,13 +1500,13 @@ end)
 -- Helper: Refresh action buttons for the current preview item
 local function RefreshCurrentActionButtons()
     if not Preview:IsShown() or not Preview.currentRecordID then return end
-    local record = addon:GetRecord(Preview.currentRecordID)
+    local record = addon:ResolveRecord(Preview.currentRecordID)
     Preview:UpdateActionButtons(record)
 end
 
--- Update track button when tracking state changes externally
+-- Update track button when tracking state changes externally (no recordID: any item)
 addon:RegisterInternalEvent("TRACKING_CHANGED", function(recordID)
-    if Preview.currentRecordID == recordID then
+    if recordID == nil or Preview.currentRecordID == recordID then
         RefreshCurrentActionButtons()
     end
 end)

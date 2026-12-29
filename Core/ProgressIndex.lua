@@ -22,13 +22,8 @@ function addon:InvalidateProgressCache()
     wipe(self.progressCache)
 end
 
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
-    wipe(addon.progressCache)
-end)
-
-addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function()
-    wipe(addon.progressCache)
-end)
+-- Visibility.lua invalidates overall and per-source progress together on
+-- collection changes, ownership recovery and visibility changes.
 
 addon:RegisterInternalEvent("DATA_LOADED", function()
     wipe(addon.progressCache)

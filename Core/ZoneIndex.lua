@@ -404,6 +404,13 @@ end
 -- Get decor items for a zone, grouped by source
 -- Returns: { vendors = {...}, quests = {...}, treasures = {...} } or nil
 --------------------------------------------------------------------------------
+local function IsZoneDecorMapSupported(zoneMapID)
+    local mapInfo = C_Map.GetMapInfo(zoneMapID)
+    local mapType = mapInfo and mapInfo.mapType
+    if not mapType then return nil end
+    return mapType ~= Enum.UIMapType.Cosmic and mapType ~= Enum.UIMapType.World and mapType ~= Enum.UIMapType.Continent
+end
+
 function addon:GetZoneDecorItems(mapID)
     if not mapID or not self.dataLoaded then return nil end
 
@@ -411,13 +418,7 @@ function addon:GetZoneDecorItems(mapID)
     local zoneMapID = self:GetZoneRootMapID(mapID)
     if not zoneMapID then return nil end
 
-    -- Check if this is a zone or city (not continent/world)
-    local mapInfo = C_Map.GetMapInfo(zoneMapID)
-    if not mapInfo then return nil end
-    local mt = mapInfo.mapType
-    if not mt or mt == Enum.UIMapType.Cosmic or mt == Enum.UIMapType.World or mt == Enum.UIMapType.Continent then
-        return nil
-    end
+    if not IsZoneDecorMapSupported(zoneMapID) then return nil end
 
     -- Check cache
     local cached = zoneDecorCache[zoneMapID]
@@ -571,8 +572,19 @@ end
 --------------------------------------------------------------------------------
 -- Cache invalidation
 --------------------------------------------------------------------------------
+function addon:ShouldRefreshZoneDecor(mapID, affectedZoneMapIDs)
+    local zoneMapID = self:GetZoneRootMapID(mapID)
+    if not zoneMapID then return true end
+    if affectedZoneMapIDs and affectedZoneMapIDs[zoneMapID] then return true end
+    if zoneDecorCache[zoneMapID] then return not affectedZoneMapIDs end
+
+    -- Uncached roots may have been evicted or lack map metadata. Only skip known unsupported maps.
+    return IsZoneDecorMapSupported(zoneMapID) ~= false
+end
+
 function addon:InvalidateZoneDecorCache(recordID)
     if recordID then
+        local affectedZoneMapIDs = {}
         for mapID, result in pairs(zoneDecorCache) do
             local found = false
             for _, sourceKey in ipairs(ZONE_RESULT_SOURCE_KEYS) do
@@ -586,9 +598,10 @@ function addon:InvalidateZoneDecorCache(recordID)
             end
             if found then
                 RemoveZoneDecorCacheEntry(mapID)
+                affectedZoneMapIDs[mapID] = true
             end
         end
-        return
+        return affectedZoneMapIDs
     end
 
     wipe(zoneDecorCache)
@@ -613,8 +626,8 @@ end
 -- Invalidate on ownership changes (only when collection state actually changed)
 addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID, collectionStateChanged)
     if not collectionStateChanged then return end
-    addon:InvalidateZoneDecorCache(recordID)
-    addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED")
+    local affectedZoneMapIDs = addon:InvalidateZoneDecorCache(recordID)
+    addon:FireEvent("ZONE_DECOR_CACHE_INVALIDATED", affectedZoneMapIDs)
 end)
 
 -- A Pandaren choosing a faction changes which vendors and quests IsOtherFactionVendor()

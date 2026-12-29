@@ -441,6 +441,9 @@ L["VENDORS_ACTION_UNTRACK"] = "Удалить метку"
 L["VENDORS_ACTION_TRACK_TOOLTIP"] = "Отметить местоположение торговца на карте"
 L["VENDORS_ACTION_UNTRACK_TOOLTIP"] = "Удалить метку торговца с карты"
 L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"] = "Координаты торговца недоступны"
+L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"] = "Выберите, к какому торговцу идти"
+L["VENDORS_BOTH_FACTIONS"] = "Продаётся на территориях и Альянса, и Орды."
+L["VENDORS_TRACK_MAY_MISLEAD"] = "«Отслеживать» может привести не туда."
 
 -- Vendor cost display
 L["CURRENCY_BOUND_SILVER"] = "Мифическое серебро"

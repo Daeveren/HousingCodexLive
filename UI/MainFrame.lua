@@ -800,7 +800,7 @@ function MainFrame:ResetSize()
     self:ClampToScreen()
 end
 
-function MainFrame:Show()
+function MainFrame:Show(destinationTab)
     if InCombatLockdown() then
         addon:Print(addon.L["COMBAT_LOCKDOWN_MESSAGE"])
         return false
@@ -824,7 +824,10 @@ function MainFrame:Show()
         addon.WhatsNew:DismissIfShowing()
     end
 
+    -- Child OnShow scripts can see the restored tab before shortcut navigation.
+    self.openingDestinationTab = destinationTab
     self.frame:Show()
+    self.openingDestinationTab = nil
     self.frame:Raise()
 
     if addon.Preview then
@@ -833,17 +836,25 @@ function MainFrame:Show()
 
     -- Handle deferred refreshes from when frame was hidden
     if addon.needsFullRefresh or addon.needsGridRefresh then
-        addon:CountDebug("refresh", "deferred")
-        addon.needsFullRefresh = false
-        addon.needsGridRefresh = false
-        if addon.catalogSearcher then
-            addon:RunSearchNow("deferred refresh")
-        elseif addon.Grid and addon.Tabs and addon.Tabs:GetCurrentTab() == "DECOR" then
-            addon.Grid:Refresh()
-        end
-        -- A first open has only just built its tab
-        if not isFirstShow and addon.Tabs and addon.Tabs:GetCurrentTab() == "PROGRESS" and addon.ProgressTab then
+        local currentTab = addon.Tabs and addon.Tabs:GetCurrentTab()
+        -- A first open has only just built its tab. Progress tracks other ownership updates itself.
+        if addon.needsFullRefresh and not isFirstShow and currentTab == "PROGRESS" and addon.ProgressTab then
             addon.ProgressTab.ownershipDirty = true
+        end
+        addon.needsFullRefresh = false
+
+        -- A shortcut can open the restored Decor tab only to switch away immediately.
+        if currentTab == "DECOR" and (not destinationTab or destinationTab == currentTab) then
+            addon:CountDebug("refresh", "deferred")
+            addon.needsGridRefresh = false
+            if addon.catalogSearcher then
+                addon:RunSearchNow("deferred refresh")
+            elseif addon.Grid then
+                addon.Grid:Refresh()
+            end
+        else
+            -- Switching to Decor will search with the current parameters.
+            addon.needsGridRefresh = true
         end
     end
 
@@ -869,6 +880,11 @@ function MainFrame:Show()
         end)
     end
 
+    -- Keep the normal open lifecycle ahead of direct navigation. A switch to
+    -- Decor runs its own search through TAB_CHANGED.
+    if destinationTab and addon.Tabs then
+        addon.Tabs:SelectTab(destinationTab)
+    end
     return true
 end
 

@@ -25,7 +25,7 @@ local state = {
     maxHouseLevel = 0,
     isMaxLevel = false,
     initiativeInfo = nil,
-    taskSnapshots = {},    -- { [taskID] = { current, max } }
+    taskSnapshots = {},    -- { [taskID] = { current, completed, timesCompleted } }
     sessionProgress = {},  -- { [taskID] = { ID, taskName, current, max, lastChangedTime, delta, completed } }
     lastNeighborhoodGUID = nil,
     lastCycleID = nil,
@@ -242,20 +242,21 @@ end
 -- Initiative / Endeavor Progress
 --------------------------------------------------------------------------------
 
+local function ApplyTaskDetails(entry, task)
+    entry.ID = task.ID
+    entry.taskName = task.taskName or ""
+    entry.description = task.description or ""
+    entry.timesCompleted = task.timesCompleted or 0
+    entry.rewardQuestID = task.rewardQuestID or 0
+    entry.taskType = task.taskType
+    entry.requirementsList = task.requirementsList
+    entry.tracked = task.tracked
+    entry.completed = task.completed
+    entry.supersedes = task.supersedes
+end
+
 local function DiffTaskProgress(info)
     if not info or not info.tasks then return false end
-
-    local function ApplyTaskDetails(entry, task)
-        entry.ID = task.ID
-        entry.description = task.description or ""
-        entry.timesCompleted = task.timesCompleted or 0
-        entry.rewardQuestID = task.rewardQuestID or 0
-        entry.taskType = task.taskType
-        entry.requirementsList = task.requirementsList
-        entry.tracked = task.tracked
-        entry.completed = task.completed
-        entry.supersedes = task.supersedes
-    end
 
     local hasChanges = false
     for _, task in ipairs(info.tasks) do
@@ -269,36 +270,38 @@ local function DiffTaskProgress(info)
                     if current and max then break end
                 end
             end
-            if current and max then
-                local oldSnapshot = state.taskSnapshots[taskID]
-                local isCompleted = task.completed  -- API field is "completed" per InitiativeTaskInfo
-                local prevProgress = state.sessionProgress[taskID]
-
-                if oldSnapshot then
-                    local delta = current - oldSnapshot.current
-                    if delta > 0 or (isCompleted and not (prevProgress and prevProgress.completed)) then
-                        hasChanges = true
-                        state.sessionProgress[taskID] = {
-                            taskName = task.taskName or "",
-                            current = current,
-                            max = max,
-                            lastChangedTime = GetTime(),
-                            delta = (prevProgress and prevProgress.delta or 0) + math.max(delta, 0),
-                        }
-                        ApplyTaskDetails(state.sessionProgress[taskID], task)
-
-                        if isCompleted then
-                            addon:FireEvent("ENDEAVORS_TASK_COMPLETED", task.taskName or "")
-                        end
-                    elseif prevProgress then
-                        -- Update current/max without touching lastChangedTime
-                        prevProgress.current = current
-                        prevProgress.max = max
-                        ApplyTaskDetails(prevProgress, task)
-                    end
+            local completed = task.completed == true
+            local timesCompleted = task.timesCompleted or 0
+            local snapshot = state.taskSnapshots[taskID]
+            if not snapshot then
+                -- Seed the baseline quietly, even if the task was already completed.
+                state.taskSnapshots[taskID] = { current = current, completed = completed, timesCompleted = timesCompleted }
+            else
+                local delta = current and snapshot.current and current - snapshot.current or 0
+                local completedNow = (completed and not snapshot.completed) or timesCompleted > snapshot.timesCompleted
+                local changed = delta > 0 or completedNow
+                local activity = state.sessionProgress[taskID]
+                if changed and current and max then
+                    activity = activity or { delta = 0 }
+                    activity.delta = activity.delta + math.max(delta, 0)
+                    activity.lastChangedTime = GetTime()
+                    state.sessionProgress[taskID] = activity
+                end
+                if activity then
+                    activity.current = current or activity.current
+                    activity.max = max or activity.max
+                    ApplyTaskDetails(activity, task)
                 end
 
-                state.taskSnapshots[taskID] = { current = current, max = max }
+                -- Missing requirement text can be transient. Keep the last comparable number.
+                snapshot.current = current or snapshot.current
+                snapshot.completed = completed
+                snapshot.timesCompleted = timesCompleted
+
+                if changed then hasChanges = true end
+                if completedNow then
+                    addon:FireEvent("ENDEAVORS_TASK_COMPLETED", task.taskName or "")
+                end
             end
         end
     end

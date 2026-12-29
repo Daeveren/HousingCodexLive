@@ -117,8 +117,7 @@ local function HandleClick(clickedFrame, button)
         end
         if IsShiftKeyDown() then
             if addon.MainFrame then
-                addon.MainFrame:Show()
-                addon.Tabs:SelectTab("PROGRESS")
+                addon.MainFrame:Show("PROGRESS")
             end
             return
         end

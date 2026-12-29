@@ -878,10 +878,7 @@ function WhatsNew:OnExploreClick()
 
     -- Open MainFrame to Progress tab
     if addon.MainFrame then
-        addon.MainFrame:Show()
-        if addon.Tabs then
-            addon.Tabs:SelectTab("PROGRESS")
-        end
+        addon.MainFrame:Show("PROGRESS")
     end
 end
 

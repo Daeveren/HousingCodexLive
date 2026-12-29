@@ -438,6 +438,9 @@ L["VENDORS_ACTION_UNTRACK"] = "移除路径点"
 L["VENDORS_ACTION_TRACK_TOOLTIP"] = "在地图上为此商人的位置设置路径点"
 L["VENDORS_ACTION_UNTRACK_TOOLTIP"] = "移除此商人的路径点"
 L["VENDORS_ACTION_TRACK_DISABLED_TOOLTIP"] = "没有此商人的有效坐标"
+L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"] = "选择要前往的商人"
+L["VENDORS_BOTH_FACTIONS"] = "联盟和部落区域均有出售。"
+L["VENDORS_TRACK_MAY_MISLEAD"] = "“追踪”可能会指向错误的地点。"
 
 -- Vendor cost display
 L["CURRENCY_BOUND_SILVER"] = "缚银"

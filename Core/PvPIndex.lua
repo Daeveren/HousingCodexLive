@@ -248,11 +248,3 @@ function addon:GetPvPSourceCount()
     end
     return count
 end
-
---------------------------------------------------------------------------------
--- Event Handlers
---------------------------------------------------------------------------------
-
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function()
-    wipe(addon.pvpCategoryProgressCache)
-end)

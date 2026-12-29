@@ -126,6 +126,7 @@ addon.CONSTANTS = {
         TEXT_TERTIARY = { 0.7, 0.7, 0.7, 1 },
         TEXT_DISABLED = { 0.5, 0.5, 0.5, 1 },
         WARNING_ORANGE = { 0.8, 0.4, 0.19, 1 },
+        WARNING_RED = { 1, 0.4, 0.35, 1 },
         BORDER = { 0.3, 0.3, 0.3, 1 },
 
         -- Progress indicators (hierarchy tabs)
@@ -248,6 +249,11 @@ addon.CONSTANTS = {
     COLOR_RESET = "|r",
 
     -- Action button styling (same style as Collected/Uncollected filters)
+    FACTION_ICON_ATLAS = {
+        Alliance = "questlog-questtypeicon-alliance",
+        Horde = "questlog-questtypeicon-horde",
+    },
+
     ACTION_BUTTON = {
         MIN_WIDTH = 50,
         PADDING_H = 12,  -- 6px each side
@@ -1186,9 +1192,10 @@ function addon:CreateActionButton(parent, label, onClick, onTooltip)
     text:SetText(label)
 
     -- Calculate width from text, respecting minimum
-    local textWidth = text:GetStringWidth()
-    local btnWidth = math.max(AB.MIN_WIDTH, textWidth + AB.PADDING_H)
-    btn:SetSize(btnWidth, AB.HEIGHT)
+    function btn:FitToText()
+        self:SetSize(math.max(AB.MIN_WIDTH, text:GetStringWidth() + AB.PADDING_H), AB.HEIGHT)
+    end
+    btn:FitToText()
 
     text:SetPoint("CENTER")
     btn.text = text
@@ -1355,10 +1362,72 @@ function addon:ShowTrackTooltip(btn, title, description, r, g, b)
     GameTooltip:Show()
 end
 
+-- A row under the action buttons for an item sold in both an Alliance and a Horde area: a button
+-- to pick the seller, and a warning that Track lets the game pick. Hidden for any other item.
+local function CreateSellerNotice(self, owner, parent)
+    local AB = self.CONSTANTS.ACTION_BUTTON
+    local L = self.L
+    local GAP, TEXT_INSET = 4, 3
+
+    local notice = CreateFrame("Frame", nil, parent)
+    notice:SetPoint("TOPLEFT", owner.actionsRow, "BOTTOMLEFT", 0, -GAP)
+    notice:SetPoint("TOPRIGHT", owner.actionsRow, "BOTTOMRIGHT", 0, -GAP)
+    notice:SetHeight(AB.HEIGHT)
+    notice:Hide()
+
+    local button = self:CreateActionButton(notice, L["VENDOR_SET_WAYPOINT"], function(btn)
+        addon.ContextMenu:ShowSellers(btn, owner.currentRecordID)
+    end, function(btn)
+        addon:ShowTrackTooltip(btn, L["VENDOR_SET_WAYPOINT"], L["VENDORS_CHOOSE_WAYPOINT_TOOLTIP"], 1, 1, 1)
+    end)
+    button:SetPoint("TOPLEFT")
+    notice.button = button
+
+    local text = self:CreateFontString(notice, "OVERLAY", "GameFontHighlight")
+    text:SetPoint("TOPLEFT", button, "TOPRIGHT", AB.SPACING + 4, -TEXT_INSET)
+    text:SetPoint("TOPRIGHT", notice, "TOPRIGHT", 0, -TEXT_INSET)
+    text:SetJustifyH("LEFT")
+    text:SetWordWrap(true)
+    text:SetTextColor(unpack(self.CONSTANTS.COLORS.WARNING_RED))
+    notice.text = text
+    notice.message = ""
+
+    -- The height this row adds to the details pane; the text wraps, so it depends on the width
+    function notice:FitHeight()
+        if not self:IsShown() then return 0 end
+        self.button:FitToText()  -- the font can change
+        local height = math.max(AB.HEIGHT, (self.text:GetStringHeight() or 0) + TEXT_INSET * 2)
+        self:SetHeight(height)
+        return height + GAP
+    end
+
+    function notice:UpdateState(recordID, isTrackable)
+        local show = addon:IsSoldByBothFactions(recordID)
+        local message = ""
+        if show then
+            message = L["VENDORS_BOTH_FACTIONS"]
+            if isTrackable then message = message .. " " .. L["VENDORS_TRACK_MAY_MISLEAD"] end
+        end
+        if show == self:IsShown() and message == self.message then return end
+        self.message = message
+        self.text:SetText(message)
+        self:SetShown(show)
+        owner:RecalculateDetailsHeight()
+    end
+
+    notice:SetScript("OnSizeChanged", function(frame, width)
+        if width == frame.lastWidth then return end
+        frame.lastWidth = width
+        if frame:IsShown() then owner:RecalculateDetailsHeight() end
+    end)
+
+    return notice
+end
+
 -- Creates the wishlist/track/link action row used by Preview and Wishlist panels.
 -- owner must implement: OnTrackButtonClick(), ShowTrackButtonTooltip(btn),
---   OnLinkButtonClick(), OnLinkButtonRightClick(), ShowLinkButtonTooltip(btn)
--- owner receives fields: actionsRow, wishlistButton, trackButton, linkButton
+--   OnLinkButtonClick(), OnLinkButtonRightClick(), ShowLinkButtonTooltip(btn), RecalculateDetailsHeight()
+-- owner receives fields: actionsRow, wishlistButton, trackButton, linkButton, sellerNotice
 function addon:CreateActionsRow(owner, parent, anchorElement, gap, rightPad)
     local AB = self.CONSTANTS.ACTION_BUTTON
     local L = self.L
@@ -1400,6 +1469,8 @@ function addon:CreateActionsRow(owner, parent, anchorElement, gap, rightPad)
     linkBtn:SetPoint("LEFT", trackBtn, "RIGHT", AB.SPACING, 0)
     linkBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     owner.linkButton = linkBtn
+
+    owner.sellerNotice = CreateSellerNotice(self, owner, parent)
 end
 
 -- ============================================================================
@@ -1579,6 +1650,26 @@ function addon:SetupTileFrame(tile, tileSize, onLeaveCallback)
             onLeaveCallback(t)
         end
     end)
+end
+
+function addon:UpdateTileOwnershipDisplay(tile, record)
+    local showIndicators = self.db and self.db.settings and self.db.settings.showCollectedIndicator
+    tile.quantity:ClearAllPoints()
+    if showIndicators and record and record.numPlaced and record.numPlaced > 0 then
+        tile.placed:SetText(record.numPlaced)
+        tile.placed:Show()
+        tile.quantity:SetPoint("RIGHT", tile.placed, "LEFT", -5, 0)
+    else
+        tile.placed:Hide()
+        tile.quantity:SetPoint("BOTTOMRIGHT", -4, 3)
+    end
+
+    if showIndicators and record and record.totalOwned and record.totalOwned > 0 then
+        tile.quantity:SetText(record.totalOwned)
+        tile.quantity:Show()
+    else
+        tile.quantity:Hide()
+    end
 end
 
 -- ModelScene constants for tile 3D preview
