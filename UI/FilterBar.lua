@@ -96,6 +96,15 @@ function FilterBar:SetupMenu(rootDescription)
 
     rootDescription:CreateSpacer()
 
+    local allPlaced = rootDescription:CreateCheckbox(
+        L["FILTER_ALL_PLACED"],
+        function() return addon.Filters.showAllPlacedOnly end,
+        function() addon.Filters:SetAllPlacedOnly(not addon.Filters.showAllPlacedOnly) end
+    )
+    allPlaced:SetEnabled(function() return addon.Filters.showCollected end)
+    allPlaced:SetTitleAndTextTooltip(L["FILTER_ALL_PLACED"],
+        string.format(L["FILTER_ALL_PLACED_TOOLTIP"], L["FILTER_COLLECTED"]))
+
     -- Wishlist-only filter (post-search filter via addon.Filters)
     rootDescription:CreateCheckbox(
         L["FILTER_WISHLIST_ONLY"],
@@ -192,8 +201,6 @@ function FilterBar:SetupMenu(rootDescription)
             end
         )
     end
-    -- NOTE: "Placed in House" filter disabled — Blizzard API returns numPlaced=0
-    -- for all items (bug in GetCatalogEntryInfo). Re-enable when Blizzard fixes.
 
     rootDescription:CreateSpacer()
 

@@ -2,6 +2,20 @@
 
 All notable changes to Housing Codex.
 
+**4.3.0** (2026-12-31)
+
+**Added**
+- NEW feature! "No Copies Left to Place" filter in the Decor tab Filters menu, shows decor you own where every copy is already placed
+
+**Changed**
+- Vendors tab now shows an achievement icon on uncollected items tied to an achievement you have not finished (hover for details)
+- Searching in the Vendors and Renown tabs now previews the first matching item without the need to click it
+- Details pane now mentions a vendor item's achievement only until you earn that achievement
+
+**Fixed**
+- Items on the world map no longer stay marked as locked after you earn their achievement
+- Improved reliability of item tooltips in the Vendors tab
+
 **4.2.1** (2026-12-29)
 
 **Changed**

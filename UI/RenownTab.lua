@@ -369,6 +369,7 @@ function RenownTab:SelectDecor(expKey, factionID, decorId, toggle)
         factionID, decorId = nil, nil
     end
     self:CommitExpansion(expKey)
+    self:EndSearchPreview()
     self.selectedFactionID, self.selectedDecorId = factionID, decorId
     self.factionScrollBox:ForEachFrame(function(frame)
         for _, row in ipairs(frame.decorRows) do
@@ -810,6 +811,24 @@ function RenownTab:BuildExpansionDisplay(visCache)
     return false
 end
 
+-- The first item with the green arrow, or the player's own pick while it has one
+local function FindSearchHit(elements, searchText)
+    local first
+    for _, element in ipairs(elements) do
+        if element.factionID == RenownTab.selectedFactionID then
+            for _, entry in ipairs(element.visibleEntries) do
+                local decorId = entry.decorId
+                if decorId == RenownTab.selectedDecorId and DecorNameMatchesSearch(
+                    addon:ResolveDecorName(decorId, addon:ResolveRecord(decorId)), searchText) then
+                    return { decorId = decorId }
+                end
+            end
+        end
+        first = first or element.matchingDecorID and { decorId = element.matchingDecorID }
+    end
+    return first
+end
+
 function RenownTab:BuildFactionDisplay(visCache)
     if not self.factionScrollBox or not self.factionDataProvider then return end
 
@@ -828,7 +847,7 @@ function RenownTab:BuildFactionDisplay(visCache)
         self.factionDataProvider:InsertTable(elements)
     end
 
-    self:RestoreSuppressedPreview(#elements > 0, self.selectedDecorId)
+    self:RefreshSearchPreview(elements, self:GetActiveSearchText(), FindSearchHit)
     self:UpdateEmptyStates()
 end
 

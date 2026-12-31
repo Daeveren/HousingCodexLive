@@ -14,6 +14,7 @@ Filters.showUncollected = true
 Filters.trackableState = "all"   -- "all", "trackable", "not_trackable"
 Filters.showWishlistOnly = false
 Filters.showPlacedOnly = false
+Filters.showAllPlacedOnly = false  -- Session only. The older saved flag means any copy placed.
 Filters.showPromoOnly = false
 Filters.hideShopItems = false
 Filters.currencyFilter = {}
@@ -50,6 +51,7 @@ local function SetCollectionFlag(filterKey, value)
 end
 
 function Filters:SetShowCollected(show)
+    if not show then self.showAllPlacedOnly = false end
     SetCollectionFlag("showCollected", show)
     self:ApplyCollectionFilter()
 end
@@ -149,7 +151,22 @@ function Filters:SetPlacedOnly(enabled)
     addon:Debug("Placed-only filter set to: " .. tostring(enabled))
 end
 
+function Filters:SetAllPlacedOnly(enabled)
+    self.showAllPlacedOnly = enabled and self.showCollected
+    addon:FireEvent("FILTER_CHANGED")
+    addon:Debug("All-placed filter set to: " .. tostring(self.showAllPlacedOnly))
+end
+
+function Filters:HasPlacedFilter()
+    return self.showPlacedOnly or self.showAllPlacedOnly
+end
+
 function Filters:PassesPlacedFilter(record)
+    if self.showAllPlacedOnly then
+        -- totalOwned is placed + stored + redeemable from the same catalog read (RefreshRecordOwnership in Core/Data.lua)
+        return not addon.IsRoomRecord(record)
+            and record.numPlaced and record.numPlaced > 0 and record.totalOwned == record.numPlaced
+    end
     if not self.showPlacedOnly then return true end
     return record.numPlaced and record.numPlaced > 0
 end
@@ -608,6 +625,8 @@ end
 
 -- Restore filter state from SavedVariables (called after searcher ready)
 function Filters:RestoreState()
+    self.showAllPlacedOnly = false
+
     -- The filter menu and the tag restore below need the tag groups
     if addon.FilterBar then
         addon.FilterBar:Initialize()
@@ -711,6 +730,7 @@ function Filters:ResetAllFilters(options)
 
         -- Set flags without redrawing until the full reset is ready.
         SetCollectionFlag("showPlacedOnly", false)
+        self.showAllPlacedOnly = false
 
         -- Reset category/subcategory filters
         if addon.Categories then

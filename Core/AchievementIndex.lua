@@ -251,7 +251,7 @@ function addon:ToggleAchievementTracking(achievementId)
 end
 
 -- Check if achievement is completed (uses WoW API, cached)
--- Returns: true (complete), false (incomplete), or nil (invalid achievement)
+-- Returns: true (complete), false (incomplete), or nil (invalid achievement or no answer yet)
 function addon:IsAchievementCompleted(achievementId)
     if not achievementId then return nil end
 
@@ -270,12 +270,10 @@ function addon:IsAchievementCompleted(achievementId)
     -- Query WoW API: GetAchievementInfo returns: id, name, points, completed, ...
     if type(GetAchievementInfo) ~= "function" then return nil end
     local ok, _, _, _, completed = pcall(GetAchievementInfo, achievementId)
-    if not ok or completed == nil then return nil end -- Info is not ready; do not cache.
+    if not ok or type(completed) ~= "boolean" then return nil end -- Info is not ready; do not cache.
 
-    local isComplete = completed == true
-
-    self.achievementCompletionCache[achievementId] = isComplete
-    return isComplete
+    self.achievementCompletionCache[achievementId] = completed
+    return completed
 end
 
 -- Get collection progress for an achievement (owned/total decor items)
@@ -311,7 +309,10 @@ end
 
 -- Handle achievement completion event
 addon:RegisterWoWEvent("ACHIEVEMENT_EARNED", function(achievementID, alreadyEarned)
-    if addon.achievementIndex[achievementID] then
+    -- A piece that resolves only after the index build has a gate in DecorToAchievementLookup
+    -- but no achievementIndex entry, so a cached "false" would never clear.
+    local source = addon.AchievementSourceData and addon.AchievementSourceData[achievementID]
+    if addon.achievementIndex[achievementID] or (source and source.isVendorGate) then
         -- Always update cache (even for alts completing account-wide achievements)
         addon.achievementCompletionCache[achievementID] = true
 

@@ -576,7 +576,7 @@ local function PassesAllPostSearchFilters(recordID, record, currencyFilter, patc
         return false
     end
     if addon.Filters:PassesPlacedFilter(record) then return true end
-    -- This record can enter the current list when it gains a placed copy.
+    -- This record can enter the current list when it gains a placed copy or places its last spare.
     if recordPositions then recordPositions[recordID] = false end
     return false
 end
@@ -773,7 +773,7 @@ function Grid:SetData(recordIDs, preserveView, searchText)
     local sortType = addon:GetSortType()
     local needsSort = sortType >= CONSTS.CUSTOM_SORT_THRESHOLD or sortType == CONSTS.SORT_NATIVE_ALPHA
     local currencyFilter = #candidates > 0 and addon.Filters:GetActiveCurrencySelection()
-    local recordPositions = (addon.Filters.showPlacedOnly or IsQuantitySort(sortType)) and {} or nil
+    local recordPositions = (addon.Filters:HasPlacedFilter() or IsQuantitySort(sortType)) and {} or nil
 
     local filteredIDs, elements
 
@@ -1084,10 +1084,10 @@ local function NeedsOwnershipReapply(recordID, record)
     -- A number is the visible rank, false means only placement hid it, and nil is out of scope.
     local position = Grid.recordPositions and Grid.recordPositions[recordID]
     if position == nil then return false end
-    if addon.Filters.showPlacedOnly then
+    if addon.Filters:HasPlacedFilter() then
         local wasShown = position ~= false
-        local isPlaced = addon.Filters:PassesPlacedFilter(record) and true or false
-        if wasShown ~= isPlaced then
+        local matches = addon.Filters:PassesPlacedFilter(record) and true or false
+        if wasShown ~= matches then
             return true
         end
     end

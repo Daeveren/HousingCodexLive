@@ -450,6 +450,33 @@ function TabBaseMixin:RestoreSuppressedPreview(hasElements, recordID)
     end
 end
 
+-- While a search lists items by name, one of them fills the preview without a click. This is not
+-- a selection: hovering and clicking work as usual, a click takes over until the text changes,
+-- and leaving the search returns to the saved choice. A display rebuild calls this in place of
+-- RestoreSuppressedPreview.
+-- @param findHit: function(elements, searchText) returning a table with the decorId to preview, or nil
+function TabBaseMixin:RefreshSearchPreview(elements, searchText, findHit)
+    if searchText ~= self.searchPickText then self.searchPickText = nil end
+    local hadHit = self.searchPreview ~= nil
+    self.searchPreview = nil
+    if searchText ~= "" and not self.searchPickText then
+        self.searchPreview = findHit(elements, searchText)
+    end
+
+    if #elements > 0 and (self.searchPreview or hadHit) then
+        self.selectionPreviewSuppressed = nil
+        addon:FireEvent("RECORD_SELECTED", self.searchPreview and self.searchPreview.decorId or self.selectedDecorId)
+    else
+        self:RestoreSuppressedPreview(#elements > 0, self.selectedDecorId)
+    end
+end
+
+-- The player clicked something, so this search no longer picks for them.
+function TabBaseMixin:EndSearchPreview()
+    self.searchPreview = nil
+    self.searchPickText = self.groupSearchText
+end
+
 -- Searches and cross-group filters use the left column's ordered matches.
 -- An empty table means no results, while nil means single-group browsing.
 function TabBaseMixin:SetSearchGroups(searchText, elements, keyField, includeAllGroups)
@@ -968,7 +995,7 @@ end
 
 function TabBaseMixin:RestoreSelectionOnLeave()
     if self.selectionPreviewSuppressed then return end
-    addon:FireEvent("RECORD_SELECTED", self.selectedDecorId)
+    addon:FireEvent("RECORD_SELECTED", self.searchPreview and self.searchPreview.decorId or self.selectedDecorId)
 end
 
 function TabBaseMixin:SetupDecorRows(frame, decorIds)

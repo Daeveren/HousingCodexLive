@@ -304,6 +304,7 @@ function VendorsTab:GetSelectedVendorDecorDetails(recordID)
     if not recordID then return nil end
 
     local npcId, contextKind
+    local searchPreview = self.searchPreview
     if self.hoverVendorNpcId and self.hoverDecorId == recordID then
         npcId = self.hoverVendorNpcId
         if self.selectedVendorNpcId == npcId and self.selectedVendorZoneName == self.hoverVendorZoneName
@@ -312,6 +313,9 @@ function VendorsTab:GetSelectedVendorDecorDetails(recordID)
         else
             contextKind = "hover"
         end
+    elseif searchPreview and searchPreview.decorId == recordID then
+        npcId = searchPreview.npcId
+        contextKind = "search"
     elseif self.selectedVendorNpcId and self.selectedDecorId == recordID then
         npcId = self.selectedVendorNpcId
         contextKind = "selected"
@@ -334,6 +338,8 @@ function VendorsTab:GetSelectedVendorDecorDetails(recordID)
     local zoneName
     if contextKind == "hover" then
         zoneName = self.hoverVendorZoneName
+    elseif contextKind == "search" then
+        zoneName = searchPreview.zoneName
     else
         zoneName = self.selectedVendorZoneName
     end
@@ -675,6 +681,12 @@ local function ShowVendorDecorRowHover(row)
     if row.unmetFactionText then
         GameTooltip:AddLine(row.unmetFactionText, 0.8, 0.4, 0.2)
     end
+    if row.incompleteAchievementID then
+        local isReward = addon.DecorVendorGateRewards and addon.DecorVendorGateRewards[decorId]
+        local line = isReward and L["VENDOR_ROW_GATE_REWARD"] or L["VENDOR_ROW_GATE_REQUIRED"]
+        GameTooltip:AddLine(string.format(line, addon:GetAchievementName(row.incompleteAchievementID)),
+            0.8, 0.4, 0.2, true)
+    end
     GameTooltip:Show()
 end
 
@@ -981,6 +993,7 @@ function VendorsTab:HandleItemSelection(params)
             function() return self.selectedExpansionKey end)
     end
     self:ClearHoverVendorDecor()
+    self:EndSearchPreview()
     if deselect then
         self.selectedVendorNpcId = nil
         self.selectedVendorZoneName = nil
@@ -1099,6 +1112,22 @@ local function VendorDecorNameMatchesSearch(decorId, searchText)
         and addon:NormalizeSearchText(fallback.name):find(searchText, 1, true) ~= nil
 end
 
+-- The first item with the green arrow, or the player's own pick while it has one
+local function FindSearchHit(elements, searchText)
+    local first
+    for _, vendor in ipairs(elements) do
+        for _, decorId in ipairs(vendor.decorIds or {}) do
+            local isPick = VendorsTab.selectedDecorId == decorId and VendorsTab:IsSelectedVendor(vendor)
+            if (isPick or not first) and VendorDecorNameMatchesSearch(decorId, searchText) then
+                local hit = { decorId = decorId, npcId = vendor.npcId, zoneName = vendor.zoneName }
+                if isPick then return hit end
+                first = hit
+            end
+        end
+    end
+    return first
+end
+
 function VendorsTab:SelectSearchVendor(expansionKey)
     local vendor = self:JumpToSearchGroup(self.vendorScrollBox, expansionKey)
     if not vendor then return end
@@ -1170,6 +1199,18 @@ function VendorsTab:SetupVendorRow(frame, elementData)
     self:UpdateSourceSelectionVisual(frame, isVendorSelected)
 end
 
+-- The achievement belongs to the piece, not to this seller's stock, and a missing icon
+-- promises nothing about buying.
+local function GetIncompleteAchievementID(row)
+    if not addon.dataLoaded or row.isCollected ~= false then return nil end
+    local lookup = addon.DecorToAchievementLookup
+    local achievementID = lookup and lookup[row.decorId]
+    if achievementID and addon:IsAchievementCompleted(achievementID) == false then
+        return achievementID
+    end
+    return nil
+end
+
 function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
     for i, decorId in ipairs(decorIds) do
         local row = frame.decorRows[i]
@@ -1189,6 +1230,12 @@ function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
             checkIcon:SetVertexColor(0.4, 0.9, 0.4, 1)
             checkIcon:Hide()
             row.checkIcon = checkIcon
+
+            local achievementIcon = row:CreateTexture(nil, "OVERLAY")
+            achievementIcon:SetAllPoints(checkIcon)
+            achievementIcon:SetTexture("Interface\\Icons\\Achievement_General")
+            achievementIcon:Hide()
+            row.achievementIcon = achievementIcon
             self:CreateItemSearchMatchIndicator(row)
 
             local name = addon:CreateFontString(row, "OVERLAY", "GameFontNormal")
@@ -1246,6 +1293,8 @@ function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
         end
 
         row.checkIcon:SetShown(row.isCollected)
+        row.incompleteAchievementID = GetIncompleteAchievementID(row)
+        row.achievementIcon:SetShown(row.incompleteAchievementID ~= nil)
 
         local textBrightness = row.isCollected and 0.4 or 0.7
         row.textBrightness = textBrightness
@@ -1274,6 +1323,9 @@ function VendorsTab:SetupDecorRows(frame, decorIds, searchText)
         -- Check if this item is currently selected (composite key: vendor + decor)
         local isItemSelected = self:IsSelectedVendor(frame) and self.selectedDecorId == decorId
         self:UpdateDecorSelectionVisual(row, isItemSelected, textBrightness)
+
+        -- An open tooltip follows its row
+        if GameTooltip:IsOwned(row) then ShowVendorDecorRowHover(row) end
     end
 end
 
@@ -1987,7 +2039,7 @@ function VendorsTab:BuildVendorDisplay()
         self.vendorDataProvider:InsertTable(elements)
     end
     self:UpdateEmptyStates()
-    self:RestoreSuppressedPreview(#elements > 0, self.selectedDecorId)
+    self:RefreshSearchPreview(elements, searchText, FindSearchHit)
 end
 
 --------------------------------------------------------------------------------
@@ -2084,8 +2136,19 @@ addon:RegisterInternalEvent(addon.Events.VENDOR_MOVED, function(npcId)
     end
 end)
 
+-- Rebinds the decor rows without changing which are listed. The rows stay shown, because
+-- hiding one would drop the player's hover.
+-- IsShown(), not IsVisibleToPlayer(): the selected tab stays shown behind a closed window and
+-- reopening does not rebind it. A tab that is not shown rebuilds in its own Show().
+local function RedrawDecorRowsInPlace()
+    if not (VendorsTab:IsShown() and VendorsTab.vendorScrollBox) then return end
+    VendorsTab.vendorScrollBox:ForEachFrame(function(frame, elementData)
+        if elementData.isZoneHeader then return end
+        VendorsTab:SetupDecorRows(frame, elementData.decorIds, elementData.searchText)
+    end)
+end
+
 -- A standing never changes which rows are listed, so redraw the visible ones in place.
--- The rows stay shown, because hiding one would drop the player's hover.
 -- Only a new faction name can add search matches, which needs a full rebuild.
 addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function(namesChanged)
     if not (VendorsTab:IsShown() and VendorsTab.vendorScrollBox) then return end
@@ -2093,14 +2156,10 @@ addon:RegisterInternalEvent(addon.Events.FACTION_STANDING_CHANGED, function(name
         VendorsTab:RefreshDisplay()
         return
     end
-    VendorsTab.vendorScrollBox:ForEachFrame(function(frame, elementData)
-        if elementData.isZoneHeader then return end
-        VendorsTab:SetupDecorRows(frame, elementData.decorIds, elementData.searchText)
-        for _, row in ipairs(frame.decorRows) do
-            if row:IsShown() and GameTooltip:IsOwned(row) then ShowVendorDecorRowHover(row) end
-        end
-    end)
+    RedrawDecorRowsInPlace()
 end)
+
+addon:RegisterInternalEvent(addon.Events.ACHIEVEMENT_COMPLETION_CHANGED, RedrawDecorRowsInPlace)
 
 -- Rows show and sort by the vendor's localized name, which the client may load after the
 -- list was built. During a search a new name can also add matches in another expansion.

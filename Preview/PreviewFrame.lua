@@ -409,10 +409,13 @@ end
 
 -- One sentence naming the achievement that gates a decor's vendor copies, with a
 -- clickable link (the name when no link is available): whether earning it gives
--- the first copy, or only unlocks the vendor.
+-- the first copy, or only unlocks the vendor. Nil once the decor is collected or the
+-- achievement is done: only the vendor matters then.
 local function FormatVendorGateAchievement(recordID)
     local achievementID = recordID and addon.DecorToAchievementLookup and addon.DecorToAchievementLookup[recordID]
-    if not achievementID then return nil end
+    if not achievementID or addon:IsDecorCollected(recordID) or addon:IsAchievementCompleted(achievementID) then
+        return nil
+    end
 
     local value = GetAchievementLinkSafe(achievementID)
         or (SOURCE_ACHIEVEMENT_COLOR .. addon:GetAchievementName(achievementID) .. COLOR_RESET)
@@ -1536,11 +1539,16 @@ addon:RegisterInternalEvent(addon.Events.DECOR_VISIBILITY_CHANGED, function(reco
     end
 end)
 
--- Update preview details when ownership changes (owned/placed counts)
-addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", function(recordID)
+local function RefreshCurrentDetails(recordID)
     if not Preview:IsShown() or not Preview.currentRecordID then return end
     if recordID ~= nil and recordID ~= Preview.currentRecordID then return end
     -- ResolveRecord also finds decor missing from the catalog that is not cached
     local record = addon:ResolveRecord(Preview.currentRecordID)
     if record then Preview:UpdateDetails(record) end
-end)
+end
+
+-- Update preview details when ownership changes (owned/placed counts)
+addon:RegisterInternalEvent("RECORD_OWNERSHIP_UPDATED", RefreshCurrentDetails)
+
+-- The line about a vendor's achievement goes away once it is earned
+addon:RegisterInternalEvent(addon.Events.ACHIEVEMENT_COMPLETION_CHANGED, function() RefreshCurrentDetails() end)
